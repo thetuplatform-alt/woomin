@@ -33,7 +33,6 @@ describe('BestAppStore public brand fallback', () => {
 
   it('uses BestAppStore metadata on auth entry pages', () => {
     const files = [
-      'app/(auth)/login/page.tsx',
       'app/(auth)/register/page.tsx',
       'app/(auth)/forgot-password/page.tsx',
       'app/(auth)/reset-password/page.tsx',
@@ -45,6 +44,12 @@ describe('BestAppStore public brand fallback', () => {
       expect(source).toMatch(/title: '[^']+ \| BestAppStore'/)
       expect(source).not.toMatch(/title: '[^']+ \| 課程平台'/)
     }
+
+    const loginSource = readProjectFile('app/(auth)/login/page.tsx')
+    const socialMetadataSource = readProjectFile('lib/site-social-metadata.ts')
+    expect(loginSource).toContain('generateMetadata')
+    expect(socialMetadataSource).toContain("title: '登入 | BestAppStore'")
+    expect(socialMetadataSource).not.toMatch(/title: '[^']+ \| 課程平台'/)
   })
 
   it('keeps approved routes while converging visible navigation copy', () => {

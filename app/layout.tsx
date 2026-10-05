@@ -9,6 +9,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { getPublicSiteSettings } from '@/lib/site-settings-public'
 import { getAnalyticsSettings } from '@/lib/analytics-settings'
 import { resolveAppUrl } from '@/lib/app-url'
+import { BESTAPPSTORE_OG_IMAGE_PATH } from '@/lib/site-social-metadata'
 import { PostHogInitializer } from '@/components/common/posthog-initializer'
 import '@blocknote/core/fonts/inter.css'
 import '@mantine/core/styles.css'
@@ -35,13 +36,12 @@ export async function generateMetadata(): Promise<Metadata> {
     siteName,
     shareTitle,
     shareDescription,
-    shareLogo,
     shareImage,
   } = await getPublicSiteSettings()
   const title = shareTitle || siteName || 'BestAppStore'
   const description =
     shareDescription || '整合數位應用、專業服務與精選內容的多系列會員服務平台。'
-  const image = shareImage || shareLogo || ''
+  const image = shareImage || BESTAPPSTORE_OG_IMAGE_PATH
 
   return {
     metadataBase: new URL(appUrl),

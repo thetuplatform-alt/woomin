@@ -8,11 +8,7 @@ import { LoginForm } from '@/components/forms/login-form'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
 import { getPublicSiteSettings } from '@/lib/site-settings-public'
 import { resolveLoginReturnTo } from '@/lib/auth-return-to'
-
-export const metadata: Metadata = {
-  title: '登入 | BestAppStore',
-  description: '登入 BestAppStore 會員帳號，前往您已取得的系列服務。',
-}
+import { resolveLoginPageMetadata } from '@/lib/site-social-metadata'
 
 interface LoginPageProps {
   searchParams: Promise<{
@@ -21,6 +17,13 @@ interface LoginPageProps {
     error?: string
     reset?: string
   }>
+}
+
+export async function generateMetadata({
+  searchParams,
+}: LoginPageProps): Promise<Metadata> {
+  const { returnTo, callbackUrl } = await searchParams
+  return resolveLoginPageMetadata({ returnTo, callbackUrl })
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {

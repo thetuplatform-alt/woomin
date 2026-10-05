@@ -15,13 +15,11 @@ import { BestAppStoreMemberMenu, type BestAppStoreHeaderUser } from '@/component
 import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
 import { requireSeriesEntitlement } from '@/lib/entitlement-guard'
 import { listPublishedLumiTools } from '@/lib/lumi-tools'
+import { LUMI_SERIES_SOCIAL_METADATA } from '@/lib/site-social-metadata'
 import { LumiCatalog, ProductCard } from './catalog'
 import styles from './lumi-series.module.css'
 
-export const metadata: Metadata = {
-  title: { absolute: 'Lumi Series｜陪你工作、創作，也陪你過生活' },
-  description: 'Lumi 把生活、幼教、創作與營運中常做、常卡住的事情，整理成可以直接使用的 Web Apps 與 AI Skills。',
-}
+export const metadata: Metadata = LUMI_SERIES_SOCIAL_METADATA
 
 const whyLumi = [
   { Icon: Shapes, title: '多元應用', description: '生活、幼教、創作、商業一次滿足。' },

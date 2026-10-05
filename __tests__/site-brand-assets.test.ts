@@ -53,6 +53,8 @@ describe('site brand assets', () => {
     expect(layoutSource).toContain("shortcut: '/favicon.ico'")
     expect(layoutSource).toContain("url: '/apple-touch-icon.png'")
     expect(layoutSource).not.toContain('shareImage || shareLogo || siteIcon')
+    expect(layoutSource).not.toContain('shareImage || shareLogo')
+    expect(layoutSource).toContain('shareImage || BESTAPPSTORE_OG_IMAGE_PATH')
     expect(layoutSource).not.toContain("icon: siteLogo || '/icon.png'")
 
     const logoSource = readProjectFile('components/shared/logo.tsx')

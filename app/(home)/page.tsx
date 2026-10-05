@@ -20,6 +20,7 @@ import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
 import { BestAppStoreMemberMenu, type BestAppStoreHeaderUser } from '@/components/shared/bestappstore-member-menu'
 import { resolveAppUrl } from '@/lib/app-url'
 import { auth } from '@/lib/auth'
+import { BESTAPPSTORE_OG_IMAGE_PATH } from '@/lib/site-social-metadata'
 import styles from './home.module.css'
 
 const pageTitle = 'BestAppStore｜數位應用・專業服務・精選內容'
@@ -40,11 +41,20 @@ export async function generateMetadata(): Promise<Metadata> {
       siteName: 'BestAppStore',
       title: pageTitle,
       description: pageDescription,
+      images: [
+        {
+          url: BESTAPPSTORE_OG_IMAGE_PATH,
+          width: 1200,
+          height: 630,
+          alt: pageTitle,
+        },
+      ],
     },
     twitter: {
       card: 'summary_large_image',
       title: pageTitle,
       description: pageDescription,
+      images: [BESTAPPSTORE_OG_IMAGE_PATH],
     },
   }
 }
