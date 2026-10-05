@@ -10,6 +10,7 @@ import {
   normalizeLegalBranding,
 } from '@/lib/legal-branding'
 import { findOptionalLegalSiteSetting } from '@/lib/legal-site-setting'
+import { BESTAPPSTORE_OG_IMAGE_PATH } from '@/lib/site-social-metadata'
 import { SETTING_KEYS } from '@/lib/validations/settings'
 
 export const dynamic = 'force-dynamic'
@@ -22,10 +23,31 @@ export async function generateMetadata(): Promise<Metadata> {
   const siteName = LEGAL_BRAND_NAME
   const title = `隱私權政策 | ${siteName}`
   const description = `${siteName}隱私權政策。`
+  const url = 'https://bestappstore.co.uk/privacy'
   return {
     title: { absolute: title },
     description,
-    openGraph: { title, description },
+    alternates: { canonical: url },
+    openGraph: {
+      type: 'website',
+      url,
+      title,
+      description,
+      images: [
+        {
+          url: BESTAPPSTORE_OG_IMAGE_PATH,
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [BESTAPPSTORE_OG_IMAGE_PATH],
+    },
   }
 }
 

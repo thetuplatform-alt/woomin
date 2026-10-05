@@ -1,8 +1,11 @@
 import { Prisma } from '@prisma/client'
-import TermsPage from '@/app/(main)/terms/page'
-import PrivacyPage from '@/app/(main)/privacy/page'
+import TermsPage, { generateMetadata as generateTermsMetadata } from '@/app/(main)/terms/page'
+import PrivacyPage, {
+  generateMetadata as generatePrivacyMetadata,
+} from '@/app/(main)/privacy/page'
 import { findOptionalLegalSiteSetting } from '@/lib/legal-site-setting'
 import { prisma } from '@/lib/prisma'
+import { BESTAPPSTORE_OG_IMAGE_PATH } from '@/lib/site-social-metadata'
 
 jest.mock('@/lib/prisma', () => ({
   prisma: {
@@ -18,6 +21,60 @@ jest.mock('@/components/main/legal', () => ({
 }))
 
 const mockedFindUnique = prisma.siteSetting.findUnique as jest.Mock
+
+describe('public legal page metadata', () => {
+  it.each([
+    [
+      'terms',
+      generateTermsMetadata,
+      '用戶服務條款 | BestAppStore',
+      'BestAppStore服務條款。',
+      'https://bestappstore.co.uk/terms',
+    ],
+    [
+      'privacy',
+      generatePrivacyMetadata,
+      '隱私權政策 | BestAppStore',
+      'BestAppStore隱私權政策。',
+      'https://bestappstore.co.uk/privacy',
+    ],
+  ])(
+    'defines the canonical and social metadata contract for %s',
+    async (_name, generateMetadata, title, description, url) => {
+      const metadata = await generateMetadata()
+
+      expect(metadata).toEqual({
+        title: { absolute: title },
+        description,
+        alternates: { canonical: url },
+        openGraph: {
+          type: 'website',
+          url,
+          title,
+          description,
+          images: [
+            {
+              url: BESTAPPSTORE_OG_IMAGE_PATH,
+              width: 1200,
+              height: 630,
+              alt: title,
+            },
+          ],
+        },
+        twitter: {
+          card: 'summary_large_image',
+          title,
+          description,
+          images: [BESTAPPSTORE_OG_IMAGE_PATH],
+        },
+      })
+
+      const serialized = JSON.stringify(metadata)
+      expect(serialized.match(/canonical/g)).toHaveLength(1)
+      expect(serialized).not.toMatch(/localhost|0\.0\.0\.0|:8080|\.internal\b|woomin|muni|thetu/i)
+    }
+  )
+})
 
 describe('public legal page database fallback', () => {
   it.each([
