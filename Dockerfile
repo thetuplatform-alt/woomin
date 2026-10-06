@@ -24,10 +24,15 @@ RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists
 RUN npm install -g pnpm
 COPY --from=deps /src/node_modules ./node_modules
 COPY . .
-# Persist the verified source revision for /api/version; never write git
-# diagnostics or a fallback error string into the public version endpoint.
-ARG GIT_COMMIT_SHA=unknown
-RUN printf '%s\n' "$GIT_COMMIT_SHA" > /src/GIT_COMMIT_SHA
+# Persist immutable build identity for /api/version. Prefer Zeabur's native
+# revision, retain the explicit manual build arg as a fallback, and write
+# "unknown" when neither input is a valid full Git SHA.
+ARG ZEABUR_GIT_COMMIT_SHA
+ARG GIT_COMMIT_SHA
+RUN node scripts/write-build-identity.cjs \
+      "$ZEABUR_GIT_COMMIT_SHA" \
+      "$GIT_COMMIT_SHA" \
+      > /src/GIT_COMMIT_SHA
 RUN npx prisma generate
 RUN pnpm exec next build
 # Assemble a self-contained Prisma CLI for the standalone runner. pnpm nests
