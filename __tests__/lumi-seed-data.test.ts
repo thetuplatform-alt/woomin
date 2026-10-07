@@ -36,4 +36,37 @@ describe('approved Lumi Series base data', () => {
       expect(tool.launchUrl).toBeNull()
     }
   })
+
+  it('preserves the approved external Web App launch URLs', () => {
+    const externalWebAppUrls = Object.fromEntries(
+      LUMI_TOOL_SEEDS
+        .filter((tool) => tool.runtimeType === 'EXTERNAL_WEB_APP')
+        .map((tool) => [tool.slug, tool.launchUrl]),
+    )
+
+    expect(externalWebAppUrls).toEqual({
+      'today-where-to-go': 'https://lumi-north-travel.yangchingyuan.chatgpt.site/',
+      'what-to-cook': 'https://lumi-kitchen.yangchingyuan.chatgpt.site/',
+      'where-to-eat': 'https://lumi-restaurant.ai.studio/',
+      'rourou-fit-meal': 'https://rourou-fit-meal.ai.studio/',
+      'kindergarten-contact-book': 'https://preschool-contact-helper-2026.yangchingyuan.chatgpt.site/',
+      'kindergarten-term-comments': 'https://preschool-term-comment-helper.yangchingyuan.chatgpt.site/',
+      'qmeng-avatar': 'https://qmeng-avatar.yangchingyuan.chatgpt.site/',
+    })
+  })
+
+  it('keeps the Lumi Kids grouping unchanged', () => {
+    expect(
+      LUMI_TOOL_SEEDS
+        .filter((tool) => tool.category === 'kids')
+        .map((tool) => tool.slug),
+    ).toEqual(['kindergarten-contact-book', 'kindergarten-term-comments'])
+  })
+
+  it('keeps qMeng in draft and unpublished', () => {
+    expect(LUMI_TOOL_SEEDS.find((tool) => tool.slug === 'qmeng-avatar')).toMatchObject({
+      status: 'DRAFT',
+      isPublished: false,
+    })
+  })
 })

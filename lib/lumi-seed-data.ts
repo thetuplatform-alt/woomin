@@ -105,7 +105,7 @@ export const LUMI_TOOL_SEEDS: readonly LumiToolSeed[] = [
   },
   {
     slug: 'kindergarten-contact-book', name: '幼兒園聯絡本小幫手', category: 'kids', subCategory: '教師工具', eyebrow: null,
-    type: 'WEB_APP', runtimeType: 'EXTERNAL_WEB_APP', launchUrl: 'https://preschool-contact-helper.yangchingyuan.chatgpt.site/',
+    type: 'WEB_APP', runtimeType: 'EXTERNAL_WEB_APP', launchUrl: 'https://preschool-contact-helper-2026.yangchingyuan.chatgpt.site/',
     shortDescription: '把每天的活動、孩子表現與提醒事項，整理成自然、清楚又有溫度的聯絡本內容。',
     longDescription: '保留老師真實的觀察與語氣，再把零散紀錄整理成家長容易理解的聯絡本內容，減少每天重複書寫的負擔。',
     thumbnail: 'contact-book', status: 'ACTIVE', isPublished: true, isFeatured: false, featuredOrder: null, displayOrder: 50,
