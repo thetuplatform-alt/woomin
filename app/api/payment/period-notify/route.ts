@@ -178,6 +178,7 @@ export async function POST(request: NextRequest) {
         userId: true,
         planType: true,
         totalPeriods: true,
+        pricePerPeriod: true,
         gatewayEnvironment: true,
         course: { select: { title: true } },
         user: { select: { email: true } },
@@ -210,6 +211,9 @@ export async function POST(request: NextRequest) {
       throw new Error(
         `PAYUNi PeriodTimes 與訂閱快照不符（expected=${expectedTotalTimes}, received=${totalTimes}）`
       )
+    }
+    if (isSuccess && authAmt !== subscription.pricePerPeriod) {
+      throw new Error('PAYUNi 授權金額與訂閱方案快照不符')
     }
 
     // 首期（尾碼 _1）：首次 Notify 帶 PeriodTradeNo → 回寫 gatewaySubscriptionId

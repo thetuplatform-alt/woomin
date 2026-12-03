@@ -4,6 +4,7 @@ import { resolveLessonToolOrigin } from '@/lib/tool-embed-access'
 import { verifyToolAccessToken } from '@/lib/tool-embed-token'
 import { auth } from '@/lib/auth'
 import { resolveOriginFromHeaders } from '@/lib/app-url'
+import { RATE_LIMIT_MAX_REQUESTS } from './rate-limit-constants'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -106,9 +107,8 @@ function corsHeaders(): Record<string, string> {
 // fingerprint（沒有合法 token 就不可能算出同一個 fingerprint，也就沒辦法用偽造的
 // IP 去洗爆別人的桶）。另外設定 RATE_LIMIT_MAX_TRACKED_KEYS 這個容量上限，確保
 // 這個 Map 的大小有確定的上界，不會被大量不同的合法 token 撐爆記憶體。
-export const RATE_LIMIT_WINDOW_MS = 60_000
-export const RATE_LIMIT_MAX_REQUESTS = 120 // 一次頁面載入含 HTML/JS/CSS/圖片通常數個到二十幾個請求，留足夠緩衝
-export const RATE_LIMIT_MAX_TRACKED_KEYS = 10_000
+const RATE_LIMIT_WINDOW_MS = 60_000
+const RATE_LIMIT_MAX_TRACKED_KEYS = 10_000
 
 interface RateLimitBucket {
   count: number

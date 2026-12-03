@@ -93,6 +93,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
   it('訂單不應被標記為 FAILED —— 應保留 PENDING 等待後續真正的付款結果', async () => {
     const decrypted = {
+      MerchantId: 'merchant_1',
       MerTradeNo: 'ORD-AMBIGUOUS-001',
       Status: 'SOME_UNRECOGNIZED_STATUS', // 不是 'SUCCESS'，但也不是明確失敗碼
       TradeAmt: '790',
@@ -103,6 +104,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
     mockedGetGatewayByType.mockResolvedValue(
       Object.assign(Object.create(PayUniGateway.prototype), {
+        getMerchantId: () => 'merchant_1',
         getService: () => ({
           verifyAndDecrypt: () => decrypted,
           isTradeSuccess: (status: string) => status === 'SUCCESS',
@@ -120,6 +122,9 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
       courseId: 'course_1',
       bundleId: null,
       amount: 790,
+      currency: 'TWD',
+      paymentGateway: 'payuni',
+      stripeSessionId: 'ORD-AMBIGUOUS-001',
       status: 'PENDING',
       clientIpAddress: null,
       clientUserAgent: null,
@@ -145,6 +150,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
   it('回歸防護：真正付款成功（status=SUCCESS）仍然正確標記為 PAID，本次修法沒有動到這條路徑', async () => {
     const decrypted = {
+      MerchantId: 'merchant_1',
       MerTradeNo: 'ORD-SUCCESS-001',
       Status: 'SUCCESS',
       TradeAmt: '790',
@@ -155,6 +161,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
     mockedGetGatewayByType.mockResolvedValue(
       Object.assign(Object.create(PayUniGateway.prototype), {
+        getMerchantId: () => 'merchant_1',
         getService: () => ({
           verifyAndDecrypt: () => decrypted,
           isTradeSuccess: (status: string) => status === 'SUCCESS',
@@ -170,6 +177,9 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
       courseId: 'course_1',
       bundleId: null,
       amount: 790,
+      currency: 'TWD',
+      paymentGateway: 'payuni',
+      stripeSessionId: 'ORD-SUCCESS-001',
       status: 'PENDING',
       clientIpAddress: null,
       clientUserAgent: null,
@@ -198,6 +208,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
   it('回歸防護：ATM/CVS 取號成功解析（M24 既有行為）仍然保留 PENDING 並寫入待付款資訊', async () => {
     const decrypted = {
+      MerchantId: 'merchant_1',
       MerTradeNo: 'ORD-ATM-001',
       Status: 'WAITING',
       TradeAmt: '790',
@@ -208,6 +219,7 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
 
     mockedGetGatewayByType.mockResolvedValue(
       Object.assign(Object.create(PayUniGateway.prototype), {
+        getMerchantId: () => 'merchant_1',
         getService: () => ({
           verifyAndDecrypt: () => decrypted,
           isTradeSuccess: (status: string) => status === 'SUCCESS',
@@ -236,6 +248,9 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
       courseId: 'course_1',
       bundleId: null,
       amount: 790,
+      currency: 'TWD',
+      paymentGateway: 'payuni',
+      stripeSessionId: 'ORD-ATM-001',
       status: 'PENDING',
       clientIpAddress: null,
       clientUserAgent: null,
@@ -263,5 +278,77 @@ describe('POST /api/payment/notify：PayUni 狀態不明（非 SUCCESS 且解不
         }),
       })
     )
+  })
+
+  it('拒絕 merchant identity 不符，且不查詢訂單', async () => {
+    mockedGetGatewayByType.mockResolvedValue(
+      Object.assign(Object.create(PayUniGateway.prototype), {
+        getMerchantId: () => 'merchant_1',
+        getService: () => ({
+          verifyAndDecrypt: () => ({
+            MerchantId: 'merchant_other',
+            MerTradeNo: 'ORD-MERCHANT-MISMATCH',
+            Status: 'SUCCESS',
+            TradeAmt: '790',
+            Timestamp: String(Math.floor(Date.now() / 1000)),
+          }),
+          isTradeSuccess: () => true,
+        }),
+      })
+    )
+
+    const { POST } = await import('@/app/api/payment/notify/route')
+    const response = await POST(
+      buildFormRequest({ EncryptInfo: 'signed', HashInfo: 'signed' })
+    )
+
+    expect(response.status).toBe(400)
+    expect(mockedPrisma.order.findUnique).not.toHaveBeenCalled()
+    expect(grantPaidOrderAccess).not.toHaveBeenCalled()
+  })
+
+  it('拒絕其他 provider 的同號訂單，不發放權益', async () => {
+    const decrypted = {
+      MerchantId: 'merchant_1',
+      MerTradeNo: 'ORD-OTHER-PROVIDER',
+      Status: 'SUCCESS',
+      TradeAmt: '790',
+      Timestamp: String(Math.floor(Date.now() / 1000)),
+    }
+    mockedGetGatewayByType.mockResolvedValue(
+      Object.assign(Object.create(PayUniGateway.prototype), {
+        getMerchantId: () => 'merchant_1',
+        getService: () => ({
+          verifyAndDecrypt: () => decrypted,
+          isTradeSuccess: () => true,
+        }),
+      })
+    )
+    mockedPrisma.order.findUnique.mockResolvedValue({
+      id: 'order_other_provider',
+      orderNo: 'ORD-OTHER-PROVIDER',
+      userId: 'user_1',
+      courseId: 'course_1',
+      bundleId: null,
+      amount: 790,
+      currency: 'TWD',
+      paymentGateway: 'stripe',
+      stripeSessionId: 'ORD-OTHER-PROVIDER',
+      status: 'PENDING',
+      clientIpAddress: null,
+      clientUserAgent: null,
+      couponId: null,
+      couponDiscount: null,
+      newsletterCampaignId: null,
+      subscriptionId: null,
+    })
+
+    const { POST } = await import('@/app/api/payment/notify/route')
+    const response = await POST(
+      buildFormRequest({ EncryptInfo: 'signed', HashInfo: 'signed' })
+    )
+
+    expect(response.status).toBe(400)
+    expect(grantPaidOrderAccess).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
 import { GET } from '@/app/api/cron/cloudflare-stream-sync/route'
 import { getCloudflareStreamConfigStatus } from '@/lib/cloudflare-stream-config'
 import { syncCloudflareStreamLibrary } from '@/lib/cloudflare-stream-sync'
+import { NextRequest } from 'next/server'
 
 jest.mock('@/lib/cloudflare-stream-config', () => ({
   getCloudflareStreamConfigStatus: jest.fn(),
@@ -27,7 +28,7 @@ describe('Cloudflare Stream sync cron route', () => {
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const response = await GET(
-      new Request('https://realms.test/api/cron/cloudflare-stream-sync', {
+      new NextRequest('https://realms.test/api/cron/cloudflare-stream-sync', {
         headers: { authorization: 'Bearer cron_secret_123' },
       })
     )
@@ -53,7 +54,7 @@ describe('Cloudflare Stream sync cron route', () => {
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const response = await GET(
-      new Request('https://realms.test/api/cron/cloudflare-stream-sync', {
+      new NextRequest('https://realms.test/api/cron/cloudflare-stream-sync', {
         headers: { authorization: 'Bearer cron_secret_123' },
       })
     )

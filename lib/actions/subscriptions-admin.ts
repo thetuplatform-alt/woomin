@@ -20,6 +20,7 @@ import { requireOnlyAdminAuth } from '@/lib/require-admin'
 import { checkoutInvoiceSchema } from '@/lib/validations/einvoice'
 import { cancelSubscription } from '@/lib/subscription/service'
 import { reauthPayuniPeriod } from '@/lib/subscription/payuni-period'
+import { isMvpMutationAllowed } from '@/lib/mvp-server-policy'
 import {
   SUBSCRIPTION_GRACE_DAYS,
   SUBSCRIPTION_HEARTBEAT_SETTING_KEY,
@@ -376,6 +377,10 @@ export async function adminCancelSubscription(
 export async function reauthSubscription(
   subscriptionId: string
 ): Promise<{ success: boolean; error?: string }> {
+  if (!isMvpMutationAllowed('payuni-reauth')) {
+    return { success: false, error: 'mvp_feature_disabled' }
+  }
+
   try {
     const admin = await requireOnlyAdminAuth()
 

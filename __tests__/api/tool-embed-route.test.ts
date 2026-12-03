@@ -7,10 +7,8 @@ jest.mock('@/lib/auth', () => ({
 }))
 
 import { NextRequest } from 'next/server'
-import {
-  GET,
-  RATE_LIMIT_MAX_REQUESTS,
-} from '@/app/api/lesson/tool-embed/[lessonId]/[encodedOrigin]/[accessToken]/[[...path]]/route'
+import { GET } from '@/app/api/lesson/tool-embed/[lessonId]/[encodedOrigin]/[accessToken]/[[...path]]/route'
+import { RATE_LIMIT_MAX_REQUESTS } from '@/app/api/lesson/tool-embed/[lessonId]/[encodedOrigin]/[accessToken]/[[...path]]/rate-limit-constants'
 import { resolveLessonToolOrigin } from '@/lib/tool-embed-access'
 import { auth } from '@/lib/auth'
 import { signToolAccessToken, TOOL_ACCESS_TOKEN_TTL_SECONDS } from '@/lib/tool-embed-token'

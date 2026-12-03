@@ -36,6 +36,7 @@ import {
   GENERAL_EMAIL_CONSENT_VERSION,
   MARKETING_EMAIL_CONSENT_VERSION,
 } from '@/lib/email-consent'
+import { isMvpMutationAllowed, MVP_DISABLED_RESPONSE_BODY } from '@/lib/mvp-server-policy'
 
 const GUEST_SOURCE = 'checkout_email'
 
@@ -50,6 +51,13 @@ const GUEST_SOURCE = 'checkout_email'
  * 4. 待付款訂單復用 - 30 分鐘內的待付款訂單可復用
  */
 export async function POST(request: NextRequest) {
+  if (!isMvpMutationAllowed('payment-create')) {
+    return NextResponse.json(MVP_DISABLED_RESPONSE_BODY, {
+      status: 503,
+      headers: { 'Cache-Control': 'no-store' },
+    })
+  }
+
   try {
     // 1. 讀取登入狀態（未登入可走 guest checkout）
     const session = await auth()

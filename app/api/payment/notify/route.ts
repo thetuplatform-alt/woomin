@@ -17,6 +17,7 @@ import {
   enqueueOrderInvoiceOutbox,
   processOrderInvoiceOutbox,
 } from '@/lib/subscription/outbox'
+import { validateExistingPayuniSettlement } from '@/lib/payment/existing-settlement'
 
 // 背景通知時間戳容忍窗（毫秒）：超過此區間的通知視為重放並拒絕（L22）
 const NOTIFY_TIMESTAMP_TOLERANCE_MS = 15 * 60 * 1000
@@ -85,10 +86,21 @@ export async function POST(request: NextRequest) {
     }
 
     const merTradeNo = decryptedData.MerTradeNo as string
+    const merchantId =
+      ((decryptedData.MerchantId as string | undefined) ??
+        (decryptedData.MerID as string | undefined) ??
+        '').trim()
     const status = decryptedData.Status as string
     const tradeAmt = Number(decryptedData.TradeAmt || 0)
     const tradeNo = (decryptedData.TradeNo as string) || null
     const paymentType = (decryptedData.PaymentType as string) || null
+
+    if (!merTradeNo || !merchantId || merchantId !== gateway.getMerchantId()) {
+      return NextResponse.json(
+        { error: 'Invalid merchant/order identity' },
+        { status: 400 }
+      )
+    }
 
     console.log('[PAYUNi Notify] 收到通知:', {
       merTradeNo,
@@ -108,6 +120,9 @@ export async function POST(request: NextRequest) {
         courseId: true,
         bundleId: true,
         amount: true,
+        currency: true,
+        paymentGateway: true,
+        stripeSessionId: true,
         status: true,
         clientIpAddress: true,
         clientUserAgent: true,
@@ -126,16 +141,18 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 金額驗證
-    const expectedAmount = Math.round(order.amount)
-    if (tradeAmt !== expectedAmount) {
-      console.error('[PAYUNi Notify] 金額不符:', {
+    const settlementFailure = validateExistingPayuniSettlement({
+      order,
+      receivedAmount: tradeAmt,
+      receivedCurrency: 'TWD',
+    })
+    if (settlementFailure) {
+      console.error('[PAYUNi Notify] 既有訂單驗證失敗:', {
         merTradeNo,
-        expected: expectedAmount,
-        received: tradeAmt,
+        failureCode: settlementFailure,
       })
       return NextResponse.json(
-        { error: 'Amount mismatch' },
+        { error: 'Existing order validation failed', code: settlementFailure },
         { status: 400 }
       )
     }
