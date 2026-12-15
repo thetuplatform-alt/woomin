@@ -20,10 +20,12 @@ export function ProductCard({
   product,
   compact = false,
   warm = false,
+  showcaseMode = false,
 }: {
   product: LumiProduct
   compact?: boolean
   warm?: boolean
+  showcaseMode?: boolean
 }) {
   const purposeTags = product.tags
     .filter((tag) => tag !== product.type && tag !== lumiCategories[product.category].name)
@@ -50,7 +52,7 @@ export function ProductCard({
         <div className={styles.productFooter}>
           <span className={styles.price}>{formatLumiPricing(product)}</span>
           <Link className={styles.cardCta} href={`/lumi-series/${product.slug}`}>
-            {product.ctaLabel}<ArrowUpRight size={15} aria-hidden="true" />
+            {showcaseMode || !product.launchAvailable ? '查看介紹' : product.ctaLabel}<ArrowUpRight size={15} aria-hidden="true" />
           </Link>
         </div>
       </div>
@@ -58,7 +60,7 @@ export function ProductCard({
   )
 }
 
-export function LumiCatalog({ products: allProducts }: { products: LumiProduct[] }) {
+export function LumiCatalog({ products: allProducts, showcaseMode = false }: { products: LumiProduct[]; showcaseMode?: boolean }) {
   const [activeCategory, setActiveCategory] = useState<LumiCategoryId>('all')
   const products = useMemo(() => {
     if (activeCategory === 'all') return allProducts
@@ -137,14 +139,14 @@ export function LumiCatalog({ products: allProducts }: { products: LumiProduct[]
               </div>
               <div className={`${styles.productGrid} ${styles.kidsProductGrid}`}>
                 {kidsProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} warm />
+                  <ProductCard key={product.id} product={product} showcaseMode={showcaseMode} warm />
                 ))}
               </div>
             </section>
           )}
           {otherProducts.length > 0 && (
             <div className={styles.productGrid}>
-              {otherProducts.map((product) => <ProductCard key={product.id} product={product} />)}
+              {otherProducts.map((product) => <ProductCard key={product.id} product={product} showcaseMode={showcaseMode} />)}
             </div>
           )}
         </div>

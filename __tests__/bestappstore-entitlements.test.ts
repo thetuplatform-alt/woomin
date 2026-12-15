@@ -46,6 +46,19 @@ describe('BestAppStore entitlement checks', () => {
     await expect(hasActiveEntitlement('user_1', 'LUMI_SERIES')).resolves.toBe(false)
   })
 
+  it('keeps entitlement lookup scoped to the requested service code', async () => {
+    mockedFindFirst.mockResolvedValue(null)
+    await expect(hasActiveEntitlement('user_1', 'CIS')).resolves.toBe(false)
+    expect(mockedFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: 'user_1',
+          entitlement: { code: 'CIS', isActive: true },
+        }),
+      })
+    )
+  })
+
   it('returns only active series grants for My Services', async () => {
     mockedFindMany.mockResolvedValue([
       {

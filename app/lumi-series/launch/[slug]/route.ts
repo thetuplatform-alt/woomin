@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth'
 import { resolveAppUrl } from '@/lib/app-url'
 import { hasActiveEntitlement } from '@/lib/entitlements'
 import { getPublishedLumiToolBySlug } from '@/lib/lumi-tools'
+import { isMvpLumiExternalWebAppAllowed } from '@/lib/mvp-server-policy'
 
 type RouteContext = { params: Promise<{ slug: string }> }
 
@@ -28,6 +29,10 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   const tool = await getPublishedLumiToolBySlug(slug)
   if (!tool || !tool.isPublished || tool.status !== 'ACTIVE') {
     return NextResponse.json({ error: 'tool_not_found' }, { status: 404 })
+  }
+
+  if (!isMvpLumiExternalWebAppAllowed(slug, tool.runtimeType)) {
+    return NextResponse.json({ error: 'tool_not_available' }, { status: 404 })
   }
 
   const session = await auth()

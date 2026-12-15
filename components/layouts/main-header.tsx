@@ -32,9 +32,10 @@ interface MainHeaderProps {
   brandSubtitle: string
   headerLeftLinks: NavLink[]
   headerRightLinks: NavLink[]
+  showcaseMode?: boolean
 }
 
-export function MainHeader({
+function AuthenticatedMainHeader({
   siteName,
   siteLogo,
   brandDisplayName,
@@ -503,4 +504,34 @@ export function MainHeader({
       </AnimatePresence>
     </motion.header>
   )
+}
+
+function ShowcaseMainHeader({
+  siteLogo,
+  brandDisplayName,
+  brandSubtitle,
+}: MainHeaderProps) {
+  return (
+    <header className="sticky top-0 z-[100] w-full border-b border-divider bg-white/90 backdrop-blur-md">
+      <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        <Logo
+          size="md"
+          siteLogo={siteLogo}
+          brandDisplayName={brandDisplayName}
+          brandSubtitle={brandSubtitle}
+        />
+        <nav aria-label="公開展示導覽" className="flex items-center gap-4 text-sm font-medium text-body sm:gap-6">
+          <Link href="/lumi-series">Lumi Series</Link>
+          <Link href="/help">使用說明</Link>
+          <Link href="/support">支援中心</Link>
+        </nav>
+      </div>
+    </header>
+  )
+}
+
+export function MainHeader(props: MainHeaderProps) {
+  return props.showcaseMode
+    ? <ShowcaseMainHeader {...props} />
+    : <AuthenticatedMainHeader {...props} />
 }

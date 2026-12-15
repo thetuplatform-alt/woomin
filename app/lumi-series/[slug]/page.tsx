@@ -3,8 +3,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Check } from 'lucide-react'
 import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
-import { requireSeriesEntitlement } from '@/lib/entitlement-guard'
 import { getPublishedLumiProduct, listPublishedLumiTools } from '@/lib/lumi-tools'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 import { ProductCard } from '../catalog'
 import { formatLumiPricing, lumiCategories } from '../data'
 import { getLumiUsageExample } from '../examples'
@@ -14,6 +14,8 @@ import styles from '../lumi-series.module.css'
 
 type ProductPageProps = { params: Promise<{ slug: string }> }
 
+export const dynamic = 'force-dynamic'
+
 export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
   const product = await getPublishedLumiProduct((await params).slug)
   if (!product) return {}
@@ -22,7 +24,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
 
 export default async function LumiProductPage({ params }: ProductPageProps) {
   const { slug } = await params
-  await requireSeriesEntitlement('LUMI_SERIES', `/lumi-series/${slug}`)
+  const showcaseMode = isPublicShowcaseModeEnabled()
   const product = await getPublishedLumiProduct(slug)
   if (!product) notFound()
   const category = lumiCategories[product.category]
@@ -54,7 +56,7 @@ export default async function LumiProductPage({ params }: ProductPageProps) {
               )}
               <div className={styles.detailPrice}>{formatLumiPricing(product)}</div>
               <ProductTypeInfo product={product} />
-              <ProductCta product={product} />
+              <ProductCta disabled={showcaseMode || !product.launchAvailable} product={product} />
             </div>
             <ProductArtwork name={product.name} thumbnail={product.heroImage ?? product.thumbnail} />
           </div>
@@ -116,14 +118,14 @@ export default async function LumiProductPage({ params }: ProductPageProps) {
               <h2>從你的真實情況開始</h2>
               <p>{formatLumiPricing(product)}，跟著畫面一步步完成就好。</p>
             </div>
-            <ProductCta product={product} surface="footer" />
+            <ProductCta disabled={showcaseMode || !product.launchAvailable} product={product} surface="footer" />
           </div>
         </section>
 
         <section className={styles.relatedSection}>
           <div className={styles.shell}>
             <div className={styles.sectionHeading}><span className={styles.eyebrow}>KEEP EXPLORING</span><h2>也許你也會喜歡</h2></div>
-            <div className={styles.featuredGrid}>{related.map((item) => <ProductCard compact key={item.id} product={item} />)}</div>
+            <div className={styles.featuredGrid}>{related.map((item) => <ProductCard compact key={item.id} product={item} showcaseMode={showcaseMode} />)}</div>
           </div>
         </section>
       </main>

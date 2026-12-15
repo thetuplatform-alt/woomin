@@ -2,6 +2,7 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 import styles from './legal-page-layout.module.css'
 
 interface LegalPageLayoutProps {
@@ -19,6 +20,8 @@ export function LegalPageLayout({
   description = '我們重視每一次使用體驗，也用清楚透明的方式說明服務與資料處理原則。',
   children,
 }: LegalPageLayoutProps) {
+  const showcaseMode = isPublicShowcaseModeEnabled()
+
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -27,7 +30,7 @@ export function LegalPageLayout({
           <nav className={styles.navigation} aria-label="網站導覽">
             <Link href="/">回到首頁</Link>
             <Link href="/lumi-series">Lumi Series</Link>
-            <Link className={styles.loginLink} href="/login">會員登入</Link>
+            {!showcaseMode && <Link className={styles.loginLink} href="/login">會員登入</Link>}
           </nav>
         </div>
       </header>

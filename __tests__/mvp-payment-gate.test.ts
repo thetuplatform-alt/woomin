@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   isMvpBffRuntimeAllowed,
+  isMvpLumiExternalWebAppAllowed,
   isMvpMutationAllowed,
   MVP_ALLOWED_BFF_RUNTIME_IDS,
+  MVP_ALLOWED_LUMI_EXTERNAL_WEB_APP_SLUGS,
 } from '@/lib/mvp-server-policy'
 
 const root = process.cwd()
@@ -15,7 +17,10 @@ function readProjectFile(filePath: string) {
 describe('BestAppStore MVP payment gate', () => {
   it('keeps all mutations and unfinished BFF runtimes fail-closed', () => {
     expect(MVP_ALLOWED_BFF_RUNTIME_IDS).toEqual([])
+    expect(MVP_ALLOWED_LUMI_EXTERNAL_WEB_APP_SLUGS).toEqual([])
     expect(isMvpBffRuntimeAllowed('lumi-kids-contact-book-v17')).toBe(false)
+    expect(isMvpLumiExternalWebAppAllowed('today-where-to-go', 'EXTERNAL_WEB_APP')).toBe(false)
+    expect(isMvpLumiExternalWebAppAllowed('line-sticker-planner', 'SKILL_RUNTIME')).toBe(false)
     expect(isMvpMutationAllowed('payment-create')).toBe(false)
     expect(isMvpMutationAllowed('payuni-reauth')).toBe(false)
   })

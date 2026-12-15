@@ -18,14 +18,19 @@ export function ProductTypeBadge({ type }: { type: LumiProduct['type'] }) {
 
 export function ProductTypeInfo({ product }: { product: LumiProduct }) {
   const isSkill = product.type === 'AI Skill' || product.type === 'AI Tool'
+  const availability = product.launchAvailable
+    ? isSkill
+      ? '登入後開始試用'
+      : '登入後直接使用'
+    : '第一階段尚未開放'
   const items = isSkill
     ? [
         { Icon: Bot, label: '產品形式', value: 'AI Skill 引導式協作' },
-        { Icon: LogIn, label: '取得方式', value: '登入後開始試用' },
+        { Icon: LogIn, label: '取得方式', value: availability },
         { Icon: Sparkles, label: '可協助產出', value: product.benefits[0] },
       ]
     : [
-        { Icon: MousePointerClick, label: '操作方式', value: '登入後直接使用' },
+        { Icon: MousePointerClick, label: '操作方式', value: availability },
         { Icon: LogIn, label: '你會做的事', value: '輸入實際條件' },
         { Icon: Sparkles, label: '你會得到', value: '即時整理的結果' },
       ]
@@ -42,7 +47,19 @@ export function ProductTypeInfo({ product }: { product: LumiProduct }) {
   )
 }
 
-export function ProductCta({ product, surface = 'hero' }: { product: LumiProduct; surface?: 'hero' | 'footer' }) {
+export function ProductCta({
+  product,
+  surface = 'hero',
+  disabled = false,
+}: {
+  product: LumiProduct
+  surface?: 'hero' | 'footer'
+  disabled?: boolean
+}) {
+  if (disabled) {
+    return <span aria-disabled="true" className={styles.primaryButton} data-surface={surface}>第一階段僅供瀏覽</span>
+  }
+
   return (
     <Link className={styles.primaryButton} data-surface={surface} href={product.ctaUrl}>
       {getLumiCtaLabel(product)}<ArrowRight aria-hidden="true" size={17} />

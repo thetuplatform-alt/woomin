@@ -13,13 +13,15 @@ import {
 } from 'lucide-react'
 import { BestAppStoreMemberMenu, type BestAppStoreHeaderUser } from '@/components/shared/bestappstore-member-menu'
 import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
-import { requireSeriesEntitlement } from '@/lib/entitlement-guard'
+import { auth } from '@/lib/auth'
 import { listPublishedLumiTools } from '@/lib/lumi-tools'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 import { LUMI_SERIES_SOCIAL_METADATA } from '@/lib/site-social-metadata'
 import { LumiCatalog, ProductCard } from './catalog'
 import styles from './lumi-series.module.css'
 
 export const metadata: Metadata = LUMI_SERIES_SOCIAL_METADATA
+export const dynamic = 'force-dynamic'
 
 const whyLumi = [
   { Icon: Shapes, title: '多元應用', description: '生活、幼教、創作、商業一次滿足。' },
@@ -38,7 +40,7 @@ function LumiSeriesBrand({ compact = false }: { compact?: boolean }) {
   )
 }
 
-function Header({ user }: { user: BestAppStoreHeaderUser | null }) {
+function Header({ user, showcaseMode }: { user: BestAppStoreHeaderUser | null; showcaseMode: boolean }) {
   return (
     <header className={styles.header}>
       <div className={`${styles.shell} ${styles.navbar}`}>
@@ -47,10 +49,10 @@ function Header({ user }: { user: BestAppStoreHeaderUser | null }) {
           <a href="#featured">精選推薦</a>
           <a href="#explore">探索 Lumi</a>
           <a href="#how">如何使用</a>
-          <BestAppStoreMemberMenu user={user} />
+          {!showcaseMode && <BestAppStoreMemberMenu user={user} />}
         </nav>
         <div className={styles.mobileHeaderActions}>
-          <BestAppStoreMemberMenu compact user={user} />
+          {!showcaseMode && <BestAppStoreMemberMenu compact user={user} />}
           <details className={styles.mobileNav}>
             <summary aria-label="開啟導覽選單"><Menu size={20} /><span>選單</span></summary>
             <nav aria-label="Lumi Series 行動版導覽">
@@ -88,7 +90,9 @@ function Footer() {
 }
 
 export default async function LumiSeriesPage() {
-  const headerUser = await requireSeriesEntitlement('LUMI_SERIES', '/lumi-series')
+  const showcaseMode = isPublicShowcaseModeEnabled()
+  const session = showcaseMode ? null : await auth()
+  const headerUser = session?.user ?? null
   const products = await listPublishedLumiTools()
   const featuredProducts = products
     .filter((product) => product.featured)
@@ -100,7 +104,7 @@ export default async function LumiSeriesPage() {
 
   return (
     <div className={styles.page} id="top">
-      <Header user={headerUser} />
+      <Header showcaseMode={showcaseMode} user={headerUser} />
       <main>
         <section className={styles.hero}>
           <div className={styles.heroPhoto}>
@@ -137,12 +141,12 @@ export default async function LumiSeriesPage() {
               <p>精選三個不同場景的 Lumi 工具，讓生活、工作與創作都有一個容易開始的入口。</p>
             </div>
             <div className={styles.featuredGrid}>
-              {featuredProducts.map((product) => <ProductCard compact key={product.id} product={product} />)}
+              {featuredProducts.map((product) => <ProductCard compact key={product.id} product={product} showcaseMode={showcaseMode} />)}
             </div>
           </div>
         </section>
 
-        <LumiCatalog products={products} />
+        <LumiCatalog products={products} showcaseMode={showcaseMode} />
 
         <section className={styles.howSection} id="how">
           <div className={styles.shell}>

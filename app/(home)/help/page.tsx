@@ -4,6 +4,7 @@ import { ArrowRight, CircleHelp, LogIn, PanelsTopLeft } from 'lucide-react'
 import { LegalPageLayout } from '@/components/main/legal'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 
 export const metadata: Metadata = {
   title: { absolute: '使用說明 | BestAppStore' },
@@ -63,13 +64,15 @@ const helpSteps = [
 ] as const
 
 export default function HelpPage() {
+  const showcaseMode = isPublicShowcaseModeEnabled()
+
   return (
     <LegalPageLayout
       title="使用說明"
       eyebrow="BESTAPPSTORE · HELP"
       description="從登入、查看已開通服務，到進入 Lumi Series 與開啟工具，依照以下步驟即可開始使用。"
     >
-      <section className="grid gap-4 sm:grid-cols-2" aria-label="快速入口">
+      {!showcaseMode && <section className="grid gap-4 sm:grid-cols-2" aria-label="快速入口">
         <Card className="border-[#747d58]/25 bg-white/75 shadow-none">
           <CardHeader><LogIn className="text-[#596144]" aria-hidden="true" /><h2 className="text-xl font-semibold text-[#2c2924]">登入會員</h2></CardHeader>
           <CardContent><Button asChild className="rounded-full bg-[#596144] text-white hover:bg-[#474d37]"><Link href="/login">前往登入<ArrowRight aria-hidden="true" /></Link></Button></CardContent>
@@ -78,7 +81,7 @@ export default function HelpPage() {
           <CardHeader><PanelsTopLeft className="text-[#596144]" aria-hidden="true" /><h2 className="text-xl font-semibold text-[#2c2924]">我的服務</h2></CardHeader>
           <CardContent><Button asChild variant="outline" className="rounded-full border-[#747d58] text-[#596144]"><Link href="/my-services">查看已開通服務<ArrowRight aria-hidden="true" /></Link></Button></CardContent>
         </Card>
-      </section>
+      </section>}
 
       <section aria-labelledby="help-guide">
         <h2 id="help-guide">開始使用 BestAppStore</h2>

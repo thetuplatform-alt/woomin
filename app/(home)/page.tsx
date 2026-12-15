@@ -20,6 +20,7 @@ import { BestAppStoreBrand } from '@/components/shared/bestappstore-brand'
 import { BestAppStoreMemberMenu, type BestAppStoreHeaderUser } from '@/components/shared/bestappstore-member-menu'
 import { resolveAppUrl } from '@/lib/app-url'
 import { auth } from '@/lib/auth'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 import { BESTAPPSTORE_OG_IMAGE_PATH } from '@/lib/site-social-metadata'
 import styles from './home.module.css'
 
@@ -162,14 +163,20 @@ function Brand({ compact = false }: { compact?: boolean }) {
   return <BestAppStoreBrand compact={compact} />
 }
 
-function DesktopNavigation({ user }: { user: BestAppStoreHeaderUser | null }) {
+function DesktopNavigation({
+  user,
+  showcaseMode,
+}: {
+  user: BestAppStoreHeaderUser | null
+  showcaseMode: boolean
+}) {
   return (
     <nav className={styles.desktopNav} aria-label="主要導覽">
       <a href="#about">關於我們</a>
       <Link href="/lumi-series">Lumi Series</Link>
       <Link href="/help">使用說明</Link>
       <Link href="/support">支援中心</Link>
-      <BestAppStoreMemberMenu user={user} />
+      {!showcaseMode && <BestAppStoreMemberMenu user={user} />}
     </nav>
   )
 }
@@ -249,7 +256,8 @@ function StepVisual({ Icon, index }: { Icon: (typeof steps)[number]['icon']; ind
 
 export default async function BestAppStoreHomePage() {
   const appUrl = await resolveAppUrl()
-  const session = await auth()
+  const showcaseMode = isPublicShowcaseModeEnabled()
+  const session = showcaseMode ? null : await auth()
   const headerUser = session?.user ?? null
   const organizationJsonLd = {
     '@context': 'https://schema.org',
@@ -282,9 +290,9 @@ export default async function BestAppStoreHomePage() {
             <a href="#top">
               <Brand />
             </a>
-            <DesktopNavigation user={headerUser} />
+            <DesktopNavigation showcaseMode={showcaseMode} user={headerUser} />
             <div className={styles.mobileHeaderActions}>
-              <BestAppStoreMemberMenu compact user={headerUser} />
+              {!showcaseMode && <BestAppStoreMemberMenu compact user={headerUser} />}
               <MobileNavigation />
             </div>
           </div>
@@ -431,7 +439,7 @@ export default async function BestAppStoreHomePage() {
                   </details>
                 ))}
               </div>
-              <aside className={styles.memberCard}>
+              {!showcaseMode && <aside className={styles.memberCard}>
                 <span className={styles.memberIcon}>
                   <UserRound size={24} aria-hidden="true" />
                 </span>
@@ -444,7 +452,7 @@ export default async function BestAppStoreHomePage() {
                   登入我的帳戶
                   <ArrowRight size={17} aria-hidden="true" />
                 </Link>
-              </aside>
+              </aside>}
             </div>
           </div>
         </section>

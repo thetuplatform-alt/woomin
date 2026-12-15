@@ -2,9 +2,14 @@
 // Next.js Middleware
 // 保護需要認證的路由，檢查用戶權限
 
-import { NextResponse } from 'next/server'
-import NextAuth from 'next-auth'
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server'
+import NextAuth, { type NextAuthRequest } from 'next-auth'
 import { authConfig } from '@/lib/auth.config'
+import {
+  evaluatePublicShowcaseRequest,
+  isPublicShowcaseModeEnabled,
+  PUBLIC_SHOWCASE_DISABLED_BODY,
+} from '@/lib/public-showcase-policy'
 
 // 使用 Edge-compatible 配置建立 auth 函數
 const { auth } = NextAuth(authConfig)
@@ -21,7 +26,7 @@ const isLessonPage = (pathname: string) => {
   return lessonPattern.test(pathname)
 }
 
-export default auth((req) => {
+const authenticatedMiddleware = auth((req: NextAuthRequest, _event: NextFetchEvent) => {
   const { nextUrl } = req
   const isLoggedIn = !!req.auth?.user
 
@@ -90,17 +95,31 @@ export default auth((req) => {
   return
 })
 
+export default function middleware(request: NextRequest, event: NextFetchEvent) {
+  if (isPublicShowcaseModeEnabled()) {
+    const rawPathname = new URL(request.url).pathname
+    const decision = evaluatePublicShowcaseRequest(request.method, rawPathname)
+
+    if (decision.allowed) return NextResponse.next()
+
+    return NextResponse.json(PUBLIC_SHOWCASE_DISABLED_BODY, {
+      status: 503,
+      headers: {
+        'Cache-Control': 'no-store',
+        'Retry-After': '3600',
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    })
+  }
+
+  return authenticatedMiddleware(request, event)
+}
+
 // 配置 Middleware 匹配路徑
 export const config = {
   matcher: [
-    // 保護 admin 路由
-    '/admin/:path*',
-    // 保護課程內容頁面
-    '/courses/:path*/lessons/:path*',
-    // 認證相關頁面
-    '/login',
-    '/register',
-    // 排除靜態資源和 API
-    '/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|txt|xml|woff|woff2|ttf|otf)$).*)',
+    // Showcase mode must see API and direct-route requests. Next internals and
+    // the favicon remain outside middleware and are immutable build assets.
+    '/((?!_next/static|_next/image|favicon.ico).*)',
   ],
 }

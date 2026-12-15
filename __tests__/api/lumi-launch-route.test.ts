@@ -2,6 +2,7 @@ jest.mock('@/lib/auth', () => ({ auth: jest.fn() }))
 jest.mock('@/lib/app-url', () => ({ resolveAppUrl: jest.fn() }))
 jest.mock('@/lib/entitlements', () => ({ hasActiveEntitlement: jest.fn() }))
 jest.mock('@/lib/lumi-tools', () => ({ getPublishedLumiToolBySlug: jest.fn() }))
+jest.mock('@/lib/mvp-server-policy', () => ({ isMvpLumiExternalWebAppAllowed: jest.fn() }))
 
 import { NextRequest } from 'next/server'
 import { GET } from '@/app/lumi-series/launch/[slug]/route'
@@ -9,11 +10,13 @@ import { resolveAppUrl } from '@/lib/app-url'
 import { auth } from '@/lib/auth'
 import { hasActiveEntitlement } from '@/lib/entitlements'
 import { getPublishedLumiToolBySlug } from '@/lib/lumi-tools'
+import { isMvpLumiExternalWebAppAllowed } from '@/lib/mvp-server-policy'
 
 const mockedResolveAppUrl = resolveAppUrl as jest.Mock
 const mockedAuth = auth as jest.Mock
 const mockedHasEntitlement = hasActiveEntitlement as jest.Mock
 const mockedGetTool = getPublishedLumiToolBySlug as jest.Mock
+const mockedLaunchAllowed = isMvpLumiExternalWebAppAllowed as jest.Mock
 
 const canonicalAppUrl = 'https://bestappstore.co.uk'
 const internalAppUrl = 'https://0.0.0.0:8080'
@@ -45,37 +48,50 @@ describe('GET /lumi-series/launch/[slug]', () => {
     jest.clearAllMocks()
     mockedResolveAppUrl.mockResolvedValue(canonicalAppUrl)
     mockedGetTool.mockResolvedValue(externalTool)
+    mockedLaunchAllowed.mockReturnValue(true)
     mockedAuth.mockResolvedValue({ user: { id: 'user_1' } })
     mockedHasEntitlement.mockResolvedValue(true)
   })
 
-  it.each(skillSlugs)(
-    'redirects an unauthenticated %s request from the internal origin to canonical login',
-    async (slug) => {
-      mockedAuth.mockResolvedValue(null)
-      mockedGetTool.mockResolvedValue({
-        ...externalTool,
-        slug,
-        runtimeType: 'SKILL_RUNTIME',
-        launchUrl: null,
-      })
+  it('redirects an unauthenticated allowlisted external app to canonical login', async () => {
+    mockedAuth.mockResolvedValue(null)
+    const response = await callRoute()
+    const location = response.headers.get('location')
 
-      const response = await callRoute(slug)
-      const location = response.headers.get('location')
+    expect(response.status).toBe(307)
+    expect(location).toBe(
+      `${canonicalAppUrl}/login?returnTo=%2Flumi-series%2Flaunch%2F${externalTool.slug}`
+    )
+    expect(new URL(location!)).toMatchObject({
+      protocol: 'https:',
+      hostname: 'bestappstore.co.uk',
+      port: '',
+    })
+    expect(location).not.toContain('0.0.0.0')
+    expect(location).not.toContain(':8080')
+  })
 
-      expect(response.status).toBe(307)
-      expect(location).toBe(
-        `${canonicalAppUrl}/login?returnTo=%2Flumi-series%2Flaunch%2F${slug}`
-      )
-      expect(new URL(location!)).toMatchObject({
-        protocol: 'https:',
-        hostname: 'bestappstore.co.uk',
-        port: '',
-      })
-      expect(location).not.toContain('0.0.0.0')
-      expect(location).not.toContain(':8080')
-    }
-  )
+  it('rejects an external app that is not in the phase-one allowlist before auth', async () => {
+    mockedLaunchAllowed.mockReturnValue(false)
+    const response = await callRoute()
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toEqual({ error: 'tool_not_available' })
+    expect(mockedAuth).not.toHaveBeenCalled()
+    expect(mockedHasEntitlement).not.toHaveBeenCalled()
+  })
+
+  it.each(skillSlugs)('keeps Skill Runtime %s unavailable', async (slug) => {
+    mockedGetTool.mockResolvedValue({
+      ...externalTool,
+      slug,
+      runtimeType: 'SKILL_RUNTIME',
+      launchUrl: null,
+    })
+    mockedLaunchAllowed.mockReturnValue(false)
+    const response = await callRoute(slug)
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toEqual({ error: 'tool_not_available' })
+  })
 
   it('denies a signed-in user without the required entitlement', async () => {
     mockedHasEntitlement.mockResolvedValue(false)
@@ -84,6 +100,14 @@ describe('GET /lumi-series/launch/[slug]', () => {
     expect(response.headers.get('location')).toBe(
       `${canonicalAppUrl}/my-services?access=denied&service=lumi-series`
     )
+  })
+
+  it('checks the exact entitlement attached to the tool', async () => {
+    mockedGetTool.mockResolvedValue({ ...externalTool, requiredEntitlementCode: 'CIS' })
+    mockedHasEntitlement.mockResolvedValue(false)
+    const response = await callRoute()
+    expect(mockedHasEntitlement).toHaveBeenCalledWith('user_1', 'CIS')
+    expect(response.status).toBe(303)
   })
 
   it('redirects an entitled user to the database-controlled launch URL', async () => {
@@ -111,14 +135,13 @@ describe('GET /lumi-series/launch/[slug]', () => {
     await expect(response.json()).resolves.toEqual({ error: 'tool_not_found' })
   })
 
-  it('does not launch a Skill without an existing runtime URL', async () => {
-    mockedGetTool.mockResolvedValue({
-      ...externalTool,
-      runtimeType: 'SKILL_RUNTIME',
-      launchUrl: null,
-    })
-    const response = await callRoute('line-sticker-planner')
+  it.each([
+    'http://tool.example/',
+    'https://user:password@tool.example/',
+  ])('rejects an unsafe external target: %s', async (launchUrl) => {
+    mockedGetTool.mockResolvedValue({ ...externalTool, launchUrl })
+    const response = await callRoute()
     expect(response.status).toBe(409)
-    await expect(response.json()).resolves.toEqual({ error: 'tool_runtime_unavailable' })
+    await expect(response.json()).resolves.toEqual({ error: 'tool_launch_unavailable' })
   })
 })

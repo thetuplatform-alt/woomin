@@ -10,24 +10,27 @@ import { MainFooter } from '@/components/layouts/main-footer'
 import { MainLayoutFrame } from '@/components/layouts/main-layout-frame'
 import { getAnalyticsSettings } from '@/lib/analytics-settings'
 import { getPublicSiteSettings } from '@/lib/site-settings-public'
+import { isPublicShowcaseModeEnabled } from '@/lib/public-showcase-policy'
 
 interface MainLayoutProps {
   children: React.ReactNode
 }
 
 export default async function MainLayout({ children }: MainLayoutProps) {
+  const showcaseMode = isPublicShowcaseModeEnabled()
   const [analytics, siteSettings] = await Promise.all([
     getAnalyticsSettings(),
     getPublicSiteSettings(),
   ])
 
-  return (
-    <SessionProvider>
-      <PostHogIdentify />
+  const layout = (
+    <>
+      {!showcaseMode && <PostHogIdentify />}
       {analytics.metaPixelId && <MetaPixelInit pixelId={analytics.metaPixelId} />}
       <MainLayoutFrame
         header={
           <MainHeader
+            showcaseMode={showcaseMode}
             siteName={siteSettings.siteName}
             siteLogo={siteSettings.siteLogo}
             brandDisplayName={siteSettings.brandDisplayName}
@@ -40,6 +43,8 @@ export default async function MainLayout({ children }: MainLayoutProps) {
       >
         {children}
       </MainLayoutFrame>
-    </SessionProvider>
+    </>
   )
+
+  return showcaseMode ? layout : <SessionProvider>{layout}</SessionProvider>
 }

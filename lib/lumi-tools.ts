@@ -1,6 +1,7 @@
 import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { isMvpLumiExternalWebAppAllowed } from '@/lib/mvp-server-policy'
 import type { LumiProduct } from '@/app/lumi-series/data'
 
 const publishedLumiWhere = {
@@ -76,6 +77,7 @@ export function toLumiProduct(tool: ToolWithEntitlement): LumiProduct {
     usageSteps: stringArray(tool.usageSteps),
     runtimeType: tool.runtimeType,
     requiredEntitlementCode: tool.requiredEntitlement?.code ?? null,
+    launchAvailable: isMvpLumiExternalWebAppAllowed(tool.slug, tool.runtimeType),
   }
 }
 

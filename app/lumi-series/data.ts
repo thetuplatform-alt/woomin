@@ -41,6 +41,7 @@ export type LumiProduct = {
   usageSteps: string[]
   runtimeType?: 'EXTERNAL_WEB_APP' | 'SKILL_RUNTIME' | 'BESTAPPSTORE_NATIVE'
   requiredEntitlementCode?: string | null
+  launchAvailable?: boolean
 }
 
 export const lumiCategories: Record<
