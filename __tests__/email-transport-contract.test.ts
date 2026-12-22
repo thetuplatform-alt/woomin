@@ -45,8 +45,7 @@ jest.mock('nodemailer', () => ({
 import {
   clearTransportCache,
   getEmailTransport,
-  getEmailTransportSnapshot,
-  getEmailTransportFromSnapshot,
+  getNewsletterTransport,
 } from '@/lib/email-transport'
 
 const CONTRACT_PAYLOAD = {
@@ -223,22 +222,39 @@ describe('Email transport contract：headers / replyTo / 冪等 / batch-fallback
     })
   })
 
-  describe('Newsletter sender snapshot 對 ToSend 的雙層 fallback（不因快照缺 tosend 分支而寄送失敗）', () => {
-    it('getEmailTransportSnapshot 對 tosend 回傳 null（快照型別本就不含 tosend）', async () => {
-      process.env.TOSEND_API_KEY = 'tosend_test_key'
-      await expect(getEmailTransportSnapshot('tosend')).resolves.toBeNull()
-    })
-
-    it('getEmailTransportFromSnapshot(null) 正確回傳 null，讓呼叫端退回 getEmailTransport() 即時解析', () => {
-      expect(getEmailTransportFromSnapshot(null)).toBeNull()
-      expect(getEmailTransportFromSnapshot(undefined)).toBeNull()
-    })
-
-    it('即使快照解析失敗，getEmailTransport(\'tosend\') 仍能即時解析出可用的 transport（Newsletter 寄送不會因此中斷)', async () => {
-      process.env.TOSEND_API_KEY = 'tosend_test_key'
-      const snapshot = await getEmailTransportSnapshot('tosend')
-      const transport = getEmailTransportFromSnapshot(snapshot) || (await getEmailTransport('tosend'))
+  describe('Newsletter resolves only the selected provider', () => {
+    it('uses current ToSend credentials without storing a transport', async () => {
+      process.env.TOSEND_API_KEY = 'fake-tosend'
+      process.env.RESEND_API_KEY = 'fake-alternative'
+      const transport = await getNewsletterTransport('tosend')
       expect(transport).not.toBeNull()
+      expect(transport?.sendBatch).toBeUndefined()
+    })
+
+    it.each([null, undefined, 'unknown', 'smtp', 'tosend', 'zsend'])('no Resend fallback for %s', async provider => {
+      process.env.RESEND_API_KEY = 'fake-alternative'
+      await expect(getNewsletterTransport(provider)).resolves.toBeNull()
+    })
+
+    it('missing Resend key never selects ToSend', async () => {
+      process.env.TOSEND_API_KEY = 'fake-tosend'
+      await expect(getNewsletterTransport('resend')).resolves.toBeNull()
+    })
+
+    it('rejects unauthenticated SMTP', async () => {
+      process.env.SMTP_HOST = 'smtp.test.invalid'
+      delete process.env.SMTP_PASS
+      await expect(getNewsletterTransport('smtp')).resolves.toBeNull()
+    })
+
+    it('rotates credentials with identical prefixes without using the shared cache', async () => {
+      const { Resend } = jest.requireMock('resend')
+      process.env.RESEND_API_KEY = 'fake-same-old'
+      await getNewsletterTransport('resend')
+      expect(Resend).toHaveBeenLastCalledWith('fake-same-old')
+      process.env.RESEND_API_KEY = 'fake-same-new'
+      await getNewsletterTransport('resend')
+      expect(Resend).toHaveBeenLastCalledWith('fake-same-new')
     })
   })
 })

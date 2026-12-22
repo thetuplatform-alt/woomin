@@ -35,10 +35,9 @@ export interface EmailTransport {
 
 export type EmailProvider = 'resend' | 'smtp' | 'zsend' | 'tosend'
 
-export type EmailTransportSnapshot =
-  | { provider: 'resend'; apiKey: string }
-  | { provider: 'zsend'; apiKey: string }
-  | { provider: 'smtp'; config: SmtpConfig }
+export function isNewsletterProvider(value: unknown): value is EmailProvider {
+  return value === 'smtp' || value === 'resend' || value === 'tosend' || value === 'zsend'
+}
 
 // ── Resend Transport ──
 
@@ -487,33 +486,34 @@ export async function getEmailTransport(providerOverride?: EmailProvider): Promi
   return transport
 }
 
-export async function getEmailTransportSnapshot(providerOverride?: EmailProvider): Promise<EmailTransportSnapshot | null> {
-  const provider = providerOverride || (await getEmailProvider())
-
-  if (provider === 'zsend') {
-    const apiKey = (await getZsendApiKeyFromDB()) || getZsendApiKeyFromEnv()
-    if (apiKey) return { provider: 'zsend', apiKey }
+// Resolve the pinned provider afresh for each batch, bypassing the general cache and fallback.
+export async function getNewsletterTransport(provider: unknown): Promise<EmailTransport | null> {
+  try {
+    switch (provider) {
+      case 'resend': {
+        const key = (await getResendApiKeyFromDB()) || getResendApiKeyFromEnv()
+        return key ? new ResendTransport(key) : null
+      }
+      case 'tosend': {
+        const key = (await getTosendApiKeyFromDB()) || getTosendApiKeyFromEnv()
+        return key ? new TosendTransport(key, getTosendApiBaseUrlFromEnv()) : null
+      }
+      case 'zsend': {
+        const key = (await getZsendApiKeyFromDB()) || getZsendApiKeyFromEnv()
+        return key ? new ZsendTransport(key) : null
+      }
+      case 'smtp': {
+        const config = (await getSmtpConfigFromDB()) || getSmtpConfigFromEnv()
+        if (!config?.host.trim() || !config.user.trim() || !config.pass.trim()
+          || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535) return null
+        return new SmtpTransport(config)
+      }
+      default:
+        return null
+    }
+  } catch {
+    return null
   }
-
-  if (provider === 'smtp') {
-    const config = (await getSmtpConfigFromDB()) || getSmtpConfigFromEnv()
-    if (config?.host) return { provider: 'smtp', config }
-  }
-
-  if (provider === 'resend') {
-    const apiKey = (await getResendApiKeyFromDB()) || getResendApiKeyFromEnv()
-    if (apiKey) return { provider: 'resend', apiKey }
-  }
-
-  return null
-}
-
-export function getEmailTransportFromSnapshot(snapshot?: EmailTransportSnapshot | null): EmailTransport | null {
-  if (!snapshot) return null
-  if (snapshot.provider === 'zsend' && snapshot.apiKey) return new ZsendTransport(snapshot.apiKey)
-  if (snapshot.provider === 'resend' && snapshot.apiKey) return new ResendTransport(snapshot.apiKey)
-  if (snapshot.provider === 'smtp' && snapshot.config?.host) return new SmtpTransport(snapshot.config)
-  return null
 }
 
 /**

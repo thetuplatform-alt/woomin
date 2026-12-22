@@ -9,6 +9,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
 import {
+  buildEmailSettingsUpdate,
   emailSettingsSchema,
   testEmailSchema,
   type EmailSettingsFormData,
@@ -105,20 +106,18 @@ export function EmailSettingsForm({
   } | null>(null)
 
   // 設定表單
+  const emptyCredentials = { smtpPass: '', resendApiKey: '', tosendApiKey: '', zsendApiKey: '' }
   const settingsForm = useForm<EmailSettingsFormData>({
     resolver: zodResolver(emailSettingsSchema),
     defaultValues: {
       emailProvider: emailProvider,
-      resendApiKey: resendApiKeyHint,
-      tosendApiKey: tosendApiKeyHint,
-      zsendApiKey: zsendApiKeyHint,
+      ...emptyCredentials,
       zsendDomain: zsendDomain,
       emailSenderName: senderName,
       emailFrom: fromEmail,
       smtpHost: smtp.host,
       smtpPort: smtp.port,
       smtpUser: smtp.user,
-      smtpPass: smtp.passHint,
       smtpSecure: smtp.secure,
       newsletterSenderName: newsletter?.senderName || senderName,
       newsletterReplyTo: newsletter?.replyTo || fromEmail,
@@ -129,6 +128,7 @@ export function EmailSettingsForm({
     },
   })
 
+  const { dirtyFields, defaultValues } = settingsForm.formState
   const watchProvider = settingsForm.watch('emailProvider')
 
   // 測試表單
@@ -143,11 +143,16 @@ export function EmailSettingsForm({
   async function onSubmitSettings(data: EmailSettingsFormData) {
     startTransition(async () => {
       try {
-        const result = await updateEmailSettings(data)
+        const update = buildEmailSettingsUpdate(data, dirtyFields)
+        const result = await updateEmailSettings(update)
 
         if (result.success) {
-          toast.success('設定已儲存')
-          settingsForm.reset(data)
+          if (result.status === 'SAVED_WITH_CACHE_WARNING') {
+            toast.warning('設定已儲存，但快取刷新失敗，請先確認生效狀態，勿重複儲存')
+          } else {
+            toast.success('設定已儲存')
+          }
+          settingsForm.reset({ ...defaultValues, ...update.changes, ...emptyCredentials })
         } else {
           toast.error(result.error ?? '儲存設定失敗')
         }
@@ -350,7 +355,8 @@ export function EmailSettingsForm({
                               <FormControl>
                                 <Input
                                   type="password"
-                                  placeholder="zsend_..."
+                                  autoComplete="new-password"
+                                  placeholder={zsendApiKeyHint ? "已設定，留空保留" : "zsend_..."}
                                   className="bg-white border-divider text-heading placeholder:text-caption focus:border-cta focus-visible:ring-cta/20"
                                   {...field}
                                 />
@@ -412,7 +418,8 @@ export function EmailSettingsForm({
                               <FormControl>
                                 <Input
                                   type="password"
-                                  placeholder="tsend_..."
+                                  autoComplete="new-password"
+                                  placeholder={tosendApiKeyHint ? "已設定，留空保留" : "tsend_..."}
                                   className="bg-white border-divider text-heading placeholder:text-caption focus:border-cta focus-visible:ring-cta/20"
                                   {...field}
                                 />
@@ -451,7 +458,8 @@ export function EmailSettingsForm({
                               <FormControl>
                                 <Input
                                   type="password"
-                                  placeholder="re_123456789"
+                                  autoComplete="new-password"
+                                  placeholder={resendApiKeyHint ? "已設定，留空保留" : "re_123456789"}
                                   className="bg-white border-divider text-heading placeholder:text-caption focus:border-cta focus-visible:ring-cta/20"
                                   {...field}
                                 />
@@ -551,7 +559,8 @@ export function EmailSettingsForm({
                               <FormControl>
                                 <Input
                                   type="password"
-                                  placeholder="••••••••"
+                                  autoComplete="new-password"
+                                  placeholder={smtp.passHint ? "已設定，留空保留" : "請輸入密碼"}
                                   className="bg-white border-divider text-heading placeholder:text-caption focus:border-cta focus-visible:ring-cta/20"
                                   {...field}
                                 />

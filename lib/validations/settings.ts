@@ -325,6 +325,53 @@ export const emailSettingsSchema = z.object({
 
 export type EmailSettingsFormData = z.infer<typeof emailSettingsSchema>
 
+// Only dirty fields cross the action boundary. A credential replacement also
+// requires explicit intent and must belong to the selected provider.
+const mailCredentials = {
+  smtp: 'smtpPass',
+  resend: 'resendApiKey',
+  tosend: 'tosendApiKey',
+  zsend: 'zsendApiKey',
+} as const
+
+export const emailSettingsUpdateSchema = z.object({
+  provider: z.enum(['smtp', 'resend', 'tosend', 'zsend']),
+  changes: emailSettingsSchema.partial().strict(),
+  replaceCredential: z.boolean(),
+}).strict().superRefine(({ provider, changes, replaceCredential }, ctx) => {
+  const key = mailCredentials[provider]
+  const value = changes[key]
+  const invalid = changes.emailProvider !== undefined && changes.emailProvider !== provider
+    || Object.values(mailCredentials).some(k => k !== key && changes[k] !== undefined)
+    || (provider !== 'smtp' && Object.keys(changes).some(k => k.startsWith('smtp')))
+    || (provider !== 'zsend' && changes.zsendDomain !== undefined)
+    || (replaceCredential
+      ? !value?.trim() || /[•…]|\.{3}|\*{3}|[\r\n]/.test(value)
+      : value !== undefined)
+  if (invalid) ctx.addIssue({ code: 'custom', message: '請確認郵件供應商及新憑證' })
+})
+
+export type EmailSettingsUpdate = z.infer<typeof emailSettingsUpdateSchema>
+
+export function buildEmailSettingsUpdate(
+  data: EmailSettingsFormData,
+  dirty: Partial<Record<keyof EmailSettingsFormData, boolean>>
+): EmailSettingsUpdate {
+  const provider = data.emailProvider
+  if (!provider) throw new Error('請選擇郵件供應商')
+  const key = mailCredentials[provider]
+  const replaceCredential = dirty[key] === true && !!data[key]?.trim()
+  const changes = Object.fromEntries(Object.entries(data).filter(([field]) => {
+    if (!dirty[field as keyof EmailSettingsFormData]) return false
+    if (field === 'smtpPass' || field.endsWith('ApiKey')) return field === key && replaceCredential
+    if (field.startsWith('smtp')) return provider === 'smtp'
+    if (field === 'zsendDomain') return provider === 'zsend'
+    return true
+  }))
+  return { provider, changes, replaceCredential }
+}
+
+
 export const socialLoginSettingsSchema = z
   .object({
     googleEnabled: z.boolean().default(false),

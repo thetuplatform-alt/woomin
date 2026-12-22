@@ -3,7 +3,7 @@ import { isInternalAppHost, resolveAppUrl } from '@/lib/app-url'
 import { resolveAssetUrl } from '@/lib/asset-url'
 import { SETTING_KEYS } from '@/lib/validations/settings'
 import { getDisplaySiteName } from '@/lib/site-brand'
-import { isEmailServiceConfigured, type EmailProvider } from '@/lib/email-transport'
+import { getNewsletterTransport, isNewsletterProvider, type EmailProvider } from '@/lib/email-transport'
 import { hasDedicatedNewsletterSecret } from '@/lib/newsletter/consent'
 
 export interface NewsletterSettings {
@@ -17,7 +17,7 @@ export interface NewsletterSettings {
   footerAddress: string
   footerEmail: string
   ratePerMinute: number
-  emailProvider: EmailProvider
+  emailProvider: EmailProvider | null
   emailConfigured: boolean
   dedicatedUnsubscribeSecret: boolean
   lastCronHeartbeatAt: string
@@ -44,6 +44,8 @@ export async function getNewsletterSettings(): Promise<NewsletterSettings> {
 
   const settings = await prisma.siteSetting.findMany({ where: { key: { in: keys } } })
   const map = new Map(settings.map((item) => [item.key, item.value]))
+  const selected = map.get(SETTING_KEYS.EMAIL_PROVIDER) || process.env.EMAIL_PROVIDER
+  const emailProvider = isNewsletterProvider(selected) ? selected : null
   const siteName = getDisplaySiteName(map.get(SETTING_KEYS.SITE_NAME))
   const senderName = getDisplaySiteName(
     map.get(SETTING_KEYS.NEWSLETTER_SENDER_NAME) || map.get(SETTING_KEYS.EMAIL_SENDER_NAME) || siteName
@@ -64,8 +66,8 @@ export async function getNewsletterSettings(): Promise<NewsletterSettings> {
     footerAddress: map.get(SETTING_KEYS.NEWSLETTER_FOOTER_ADDRESS) || '',
     footerEmail: map.get(SETTING_KEYS.NEWSLETTER_FOOTER_EMAIL) || map.get(SETTING_KEYS.EMAIL_FROM) || process.env.EMAIL_FROM || 'service@bestappstore.co.uk',
     ratePerMinute: parseRatePerMinute(map.get(SETTING_KEYS.NEWSLETTER_RATE_PER_MINUTE)),
-    emailProvider: parseEmailProvider(map.get(SETTING_KEYS.EMAIL_PROVIDER)),
-    emailConfigured: await isEmailServiceConfigured(),
+    emailProvider,
+    emailConfigured: !!(await getNewsletterTransport(emailProvider)),
     dedicatedUnsubscribeSecret: hasDedicatedNewsletterSecret(),
     lastCronHeartbeatAt: map.get(SETTING_KEYS.NEWSLETTER_LAST_CRON_HEARTBEAT_AT) || '',
     domainStatus: map.get(SETTING_KEYS.NEWSLETTER_DOMAIN_STATUS) || 'unchecked',
@@ -78,8 +80,33 @@ function parseRatePerMinute(value: string | undefined): number {
   return Math.min(1200, Math.max(1, Math.floor(parsed)))
 }
 
-function parseEmailProvider(value: string | undefined): EmailProvider {
-  return value === 'smtp' || value === 'zsend' ? value : 'resend'
+// Only copy allowed fields. Never forward the historical transport or credentials.
+export function readSenderSnapshot(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const s = value as Record<string, unknown>
+  if (!isNewsletterProvider(s.emailProvider)) return null
+  if (s.snapshotVersion !== undefined && s.snapshotVersion !== 2) return null
+  if (s.transport != null && (typeof s.transport !== 'object'
+    || !('provider' in s.transport) || s.transport.provider !== s.emailProvider)) return null
+  if (typeof s.fromEmail !== 'string' || !s.fromEmail.trim()
+    || typeof s.senderName !== 'string' || !s.senderName.trim()
+    || typeof s.appUrl !== 'string' || !s.appUrl.trim()) return null
+  const text = (field: string) => typeof s[field] === 'string' ? s[field] : ''
+  return {
+    snapshotVersion: 2,
+    emailProvider: s.emailProvider,
+    fromEmail: s.fromEmail,
+    senderName: s.senderName,
+    appUrl: s.appUrl,
+    siteName: text('siteName'),
+    siteLogo: text('siteLogo'),
+    replyTo: text('replyTo'),
+    footerName: text('footerName'),
+    footerAddress: text('footerAddress'),
+    footerEmail: text('footerEmail'),
+    ratePerMinute: parseRatePerMinute(String(s.ratePerMinute ?? '')),
+    capturedAt: text('capturedAt'),
+  }
 }
 
 export function validateNewsletterSendPrerequisites(settings: NewsletterSettings): string[] {

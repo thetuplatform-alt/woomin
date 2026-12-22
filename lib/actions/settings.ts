@@ -24,7 +24,7 @@ import { encryptSecret } from '@/lib/crypto/settings-encryption'
 import {
   siteSettingsSchema,
   cloudflareStreamSettingsSchema,
-  emailSettingsSchema,
+  emailSettingsUpdateSchema,
   socialLoginSettingsSchema,
   layoutSettingsSchema,
   legalMarkdownSchema,
@@ -32,7 +32,7 @@ import {
   SETTING_KEYS,
   type SiteSettingsFormData,
   type CloudflareStreamSettingsFormData,
-  type EmailSettingsFormData,
+  type EmailSettingsUpdate,
   type SocialLoginSettingsFormData,
   type LayoutSettingsFormData,
   type AISettingsFormData,
@@ -544,96 +544,74 @@ export async function updateBunnyStreamSettings(
  * 更新 Email 設定
  */
 export async function updateEmailSettings(
-  data: EmailSettingsFormData
-): Promise<{ success: boolean; error?: string }> {
+  data: EmailSettingsUpdate
+): Promise<{ success: true; status: 'SAVED' | 'SAVED_WITH_CACHE_WARNING' }
+  | { success: false; status: 'SAVE_FAILED'; error: string }> {
   try {
     const user = await requireOnlyAdminAuth()
+    const { changes } = emailSettingsUpdateSchema.parse(data)
+    const keys = {
+      emailProvider: SETTING_KEYS.EMAIL_PROVIDER,
+      resendApiKey: SETTING_KEYS.RESEND_API_KEY,
+      tosendApiKey: SETTING_KEYS.TOSEND_API_KEY,
+      zsendApiKey: SETTING_KEYS.ZSEND_API_KEY,
+      zsendDomain: SETTING_KEYS.ZSEND_DOMAIN,
+      emailSenderName: SETTING_KEYS.EMAIL_SENDER_NAME,
+      emailFrom: SETTING_KEYS.EMAIL_FROM,
+      smtpHost: SETTING_KEYS.SMTP_HOST,
+      smtpPort: SETTING_KEYS.SMTP_PORT,
+      smtpUser: SETTING_KEYS.SMTP_USER,
+      smtpPass: SETTING_KEYS.SMTP_PASS,
+      smtpSecure: SETTING_KEYS.SMTP_SECURE,
+      newsletterSenderName: SETTING_KEYS.NEWSLETTER_SENDER_NAME,
+      newsletterReplyTo: SETTING_KEYS.NEWSLETTER_REPLY_TO,
+      newsletterFooterName: SETTING_KEYS.NEWSLETTER_FOOTER_NAME,
+      newsletterFooterAddress: SETTING_KEYS.NEWSLETTER_FOOTER_ADDRESS,
+      newsletterFooterEmail: SETTING_KEYS.NEWSLETTER_FOOTER_EMAIL,
+      newsletterRatePerMinute: SETTING_KEYS.NEWSLETTER_RATE_PER_MINUTE,
+    } satisfies Record<keyof typeof changes, string>
 
-    // 驗證資料
-    const validatedData = emailSettingsSchema.parse(data)
-
-    // 更新設定
-    await Promise.all([
-      upsertSetting(SETTING_KEYS.EMAIL_PROVIDER, validatedData.emailProvider || 'resend'),
-      ...(validatedData.resendApiKey && !validatedData.resendApiKey.includes('...')
-        ? [upsertSetting(SETTING_KEYS.RESEND_API_KEY, validatedData.resendApiKey)]
-        : []),
-      ...(validatedData.tosendApiKey && !validatedData.tosendApiKey.includes('...')
-        ? [upsertSetting(SETTING_KEYS.TOSEND_API_KEY, validatedData.tosendApiKey)]
-        : []),
-      ...(validatedData.zsendApiKey && !validatedData.zsendApiKey.includes('...')
-        ? [upsertSetting(SETTING_KEYS.ZSEND_API_KEY, validatedData.zsendApiKey)]
-        : []),
-      ...(validatedData.zsendDomain !== undefined
-        ? [upsertSetting(SETTING_KEYS.ZSEND_DOMAIN, validatedData.zsendDomain || '')]
-        : []),
-      upsertSetting(SETTING_KEYS.EMAIL_SENDER_NAME, validatedData.emailSenderName),
-      ...(validatedData.emailFrom !== undefined
-        ? [upsertSetting(SETTING_KEYS.EMAIL_FROM, validatedData.emailFrom || '')]
-        : []),
-      // SMTP 設定（只在有值時更新，遮蔽值不存回）
-      ...(validatedData.smtpHost !== undefined
-        ? [upsertSetting(SETTING_KEYS.SMTP_HOST, validatedData.smtpHost || '')]
-        : []),
-      ...(validatedData.smtpPort !== undefined
-        ? [upsertSetting(SETTING_KEYS.SMTP_PORT, validatedData.smtpPort || '')]
-        : []),
-      ...(validatedData.smtpUser !== undefined
-        ? [upsertSetting(SETTING_KEYS.SMTP_USER, validatedData.smtpUser || '')]
-        : []),
-      // SMTP 密碼：只有實際輸入新值才更新（遮蔽值含 '...' 不存回）
-      ...(validatedData.smtpPass && !validatedData.smtpPass.includes('...')
-        ? [upsertSetting(SETTING_KEYS.SMTP_PASS, validatedData.smtpPass)]
-        : []),
-      upsertSetting(SETTING_KEYS.SMTP_SECURE, String(validatedData.smtpSecure ?? false)),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_SENDER_NAME, validatedData.newsletterSenderName || validatedData.emailSenderName),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_REPLY_TO, validatedData.newsletterReplyTo || validatedData.emailFrom || ''),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_FOOTER_NAME, validatedData.newsletterFooterName || validatedData.emailSenderName),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_FOOTER_ADDRESS, validatedData.newsletterFooterAddress || ''),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_FOOTER_EMAIL, validatedData.newsletterFooterEmail || validatedData.emailFrom || ''),
-      upsertSetting(SETTING_KEYS.NEWSLETTER_RATE_PER_MINUTE, validatedData.newsletterRatePerMinute || '60'),
-    ])
-
-    // 記錄操作日誌（遮蔽敏感欄位）
-    await logAdminAction(user.id as string, {
-      action: 'update_email_settings',
-      settings: {
-        emailProvider: validatedData.emailProvider,
-        resendApiKey: validatedData.resendApiKey ? '[REDACTED]' : '',
-        tosendApiKey: validatedData.tosendApiKey ? '[REDACTED]' : '',
-        zsendApiKey: validatedData.zsendApiKey ? '[REDACTED]' : '',
-        zsendDomain: validatedData.zsendDomain,
-        emailSenderName: validatedData.emailSenderName,
-        emailFrom: validatedData.emailFrom,
-        smtpHost: validatedData.smtpHost,
-        smtpPort: validatedData.smtpPort,
-        smtpUser: validatedData.smtpUser,
-        smtpPass: validatedData.smtpPass ? '[REDACTED]' : '',
-        newsletterSenderName: validatedData.newsletterSenderName,
-        newsletterFooterName: validatedData.newsletterFooterName,
-        newsletterFooterAddress: validatedData.newsletterFooterAddress ? '[SET]' : '',
-        newsletterFooterEmail: validatedData.newsletterFooterEmail,
-        newsletterRatePerMinute: validatedData.newsletterRatePerMinute,
-      },
-    })
-
-    // 清除 email transport 快取，使新設定生效
-    const { clearTransportCache } = await import('@/lib/email-transport')
-    clearTransportCache()
-
-    // 重新驗證頁面快取
-    revalidatePath('/admin/settings/email')
-
-    return { success: true }
-  } catch (error) {
-    console.error('更新 Email 設定失敗:', error)
-
-    if (error instanceof Error) {
-      return { success: false, error: error.message }
+    const writes = []
+    const changedKeys: string[] = []
+    for (const field of Object.keys(keys) as (keyof typeof keys)[]) {
+      const input = changes[field]
+      if (input === undefined) continue
+      const key = keys[field]
+      const value = field === 'newsletterRatePerMinute' && input === '' ? '60' : String(input)
+      changedKeys.push(key)
+      writes.push(prisma.siteSetting.upsert({ where: { key }, update: { value }, create: { key, value } }))
     }
+    if (!writes.length) return { success: true, status: 'SAVED' }
 
-    return { success: false, error: '更新設定時發生錯誤' }
+    await prisma.$transaction([
+      ...writes,
+      prisma.adminLog.create({
+        data: {
+          adminId: user.id as string,
+          action: 'UPDATE_SETTINGS',
+          targetType: 'SiteSetting',
+          details: { action: 'update_email_settings', changedKeys },
+        },
+      }),
+    ])
+  } catch {
+    return { success: false, status: 'SAVE_FAILED', error: '郵件設定儲存失敗，請確認權限及輸入內容' }
   }
+
+  // The transaction is committed. Refresh each cache independently.
+  let warning = false
+  try {
+    const { clearTransportCache } = await import('@/lib/email-transport')
+    await clearTransportCache()
+  } catch {
+    warning = true
+  }
+  try {
+    revalidatePath('/admin/settings/email')
+  } catch {
+    warning = true
+  }
+  return { success: true, status: warning ? 'SAVED_WITH_CACHE_WARNING' : 'SAVED' }
 }
 
 export async function updateSocialLoginSettings(

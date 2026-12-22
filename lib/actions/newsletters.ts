@@ -5,12 +5,12 @@ import { headers } from 'next/headers'
 import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { requireAdminAuth, requireOnlyAdminAuth } from '@/lib/require-admin'
-import { getNewsletterSettings, validateNewsletterSendPrerequisites } from '@/lib/newsletter/settings'
+import { getNewsletterSettings, readSenderSnapshot, validateNewsletterSendPrerequisites } from '@/lib/newsletter/settings'
 import { assertHtmlSize, normalizeNewsletterContent, renderCampaignHtml } from '@/lib/newsletter/render'
 import { createUnsubscribeToken } from '@/lib/newsletter/consent'
 import { estimateAudience, parseSegmentJson } from '@/lib/newsletter/audience'
 import { dispatchNewsletters, sendNewsletterTestEmail, prepareNewsletterRecipients } from '@/lib/newsletter/send'
-import { getEmailTransportSnapshot } from '@/lib/email-transport'
+import { getNewsletterTransport } from '@/lib/email-transport'
 import { SETTING_KEYS } from '@/lib/validations/settings'
 import type { AudienceEstimate, NewsletterContent, SegmentJson } from '@/lib/newsletter/types'
 import type { NewsletterStatus, NewsletterType, Prisma } from '@prisma/client'
@@ -113,7 +113,7 @@ export async function listNewsletters() {
   return { campaigns: campaigns.map((campaign) => ({ ...campaign, senderSnapshot: null })), stats, alerts }
 }
 
-export async function getNewsletter(id: string) {
+async function loadAuthorizedCampaign(id: string) {
   const user = await requireAdminAuth()
   const campaign = await prisma.newsletterCampaign.findUnique({
     where: { id },
@@ -128,6 +128,11 @@ export async function getNewsletter(id: string) {
   if (user.role !== 'ADMIN' && campaign.createdById !== user.id) {
     throw new Error('權限不足')
   }
+  return campaign
+}
+
+export async function getNewsletter(id: string) {
+  const campaign = await loadAuthorizedCampaign(id)
   return { ...campaign, senderSnapshot: null }
 }
 
@@ -335,8 +340,13 @@ export async function duplicateNewsletter(id: string): Promise<Result<{ id: stri
 }
 
 async function validateCampaignForSend(id: string) {
-  const campaign = await getNewsletter(id)
+  const campaign = await loadAuthorizedCampaign(id)
   const settings = await getNewsletterSettings()
+  if (campaign.status === 'PAUSED' || campaign.status === 'SCHEDULED') {
+    const pinned = readSenderSnapshot(campaign.senderSnapshot)
+    if (pinned) Object.assign(settings, pinned)
+    settings.emailConfigured = !!pinned && !!(await getNewsletterTransport(pinned.emailProvider))
+  }
   const errors = validateNewsletterSendPrerequisites(settings)
   const segment = parseSegmentJson(campaign.segmentJson)
   const audience = await estimateAudience({
@@ -409,8 +419,8 @@ export async function sendTestNewsletter(id: string, to: string): Promise<Result
     const result = await sendNewsletterTestEmail(campaign.id, to)
     await logNewsletterAction(user.id, 'SEND_NEWSLETTER', { test: true, to }, id)
     return result
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : '測試信寄送失敗' }
+  } catch {
+    return { success: false, error: '測試信寄送失敗' }
   }
 }
 
@@ -423,40 +433,25 @@ export async function startNewsletter(id: string, scheduledAt?: string | null): 
       return { success: false, error: '此電子報狀態不可啟動。' }
     }
 
-    if (campaign.status !== 'PAUSED') {
-      await prepareNewsletterRecipients(campaign.id)
-    }
+    const isDraft = campaign.status === 'DRAFT'
+    const snapshot = isDraft
+      ? readSenderSnapshot({ ...settings, capturedAt: new Date().toISOString() })
+      : readSenderSnapshot(campaign.senderSnapshot)
+    if (!snapshot || !settings.emailConfigured) return { success: false, error: '請確認電子報寄信設定' }
+    if (isDraft) await prepareNewsletterRecipients(campaign.id)
     const nextStatus: NewsletterStatus = scheduledAt ? 'SCHEDULED' : 'QUEUED'
-    const transportSnapshot = await getEmailTransportSnapshot(settings.emailProvider)
-    if (!transportSnapshot) return { success: false, error: '寄信服務未設定或無法建立 provider snapshot。' }
 
     const updated = await prisma.newsletterCampaign.updateMany({
-      where: { id, status: { in: ['DRAFT', 'PAUSED', 'SCHEDULED'] } },
+      where: { id, status: campaign.status },
       data: {
         status: nextStatus,
         scheduledAt: parseScheduledAt(scheduledAt, campaign.timezone) ?? null,
-        ...(campaign.status === 'PAUSED'
-          ? {}
-          : {
-              totalRecipients: audience.sendable,
-              ratePerMinute: settings.ratePerMinute,
-              snapshotAt: new Date(),
-              senderSnapshot: jsonInput({
-                siteName: settings.siteName,
-                siteLogo: settings.siteLogo,
-                appUrl: settings.appUrl,
-                senderName: settings.senderName,
-                fromEmail: settings.fromEmail,
-                replyTo: settings.replyTo,
-                footerName: settings.footerName,
-                footerAddress: settings.footerAddress,
-                footerEmail: settings.footerEmail,
-                ratePerMinute: settings.ratePerMinute,
-                emailProvider: settings.emailProvider,
-                transport: transportSnapshot,
-                capturedAt: new Date().toISOString(),
-              }),
-            }),
+        ...(isDraft ? {
+          totalRecipients: audience.sendable,
+          ratePerMinute: snapshot.ratePerMinute,
+          snapshotAt: new Date(),
+          senderSnapshot: jsonInput(snapshot),
+        } : {}),
       },
     })
     if (updated.count !== 1) {
@@ -469,8 +464,8 @@ export async function startNewsletter(id: string, scheduledAt?: string | null): 
     }
     revalidatePath('/admin/newsletters')
     return { success: true }
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : '啟動失敗' }
+  } catch {
+    return { success: false, error: '啟動失敗' }
   }
 }
 

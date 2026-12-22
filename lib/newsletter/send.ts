@@ -3,14 +3,8 @@ import type { Prisma } from '@prisma/client'
 import { isInternalAppHost } from '@/lib/app-url'
 import { prisma } from '@/lib/prisma'
 import { SETTING_KEYS } from '@/lib/validations/settings'
-import {
-  getEmailTransport,
-  getEmailTransportFromSnapshot,
-  type EmailProvider,
-  type EmailPayload,
-  type EmailTransportSnapshot,
-} from '@/lib/email-transport'
-import { getNewsletterSettings } from '@/lib/newsletter/settings'
+import { getNewsletterTransport, type EmailPayload } from '@/lib/email-transport'
+import { getNewsletterSettings, readSenderSnapshot } from '@/lib/newsletter/settings'
 import { assertBestAppStoreEmailConsent, createUnsubscribeToken } from '@/lib/newsletter/consent'
 import { processPendingUnsubscribeOutbox } from '@/lib/newsletter/unsubscribe-outbox'
 import { getAudienceUsers, parseSegmentJson } from '@/lib/newsletter/audience'
@@ -22,11 +16,9 @@ const RECIPIENT_LEASE_MS = 10 * 60 * 1000
 const RESEND_BATCH_MAX_SIZE = 100
 const BATCH_INTERVAL_MS = 5_000
 
-type NewsletterSenderSnapshot = Awaited<ReturnType<typeof getNewsletterSettings>> & {
-  emailProvider: EmailProvider
-  transport?: EmailTransportSnapshot
-  capturedAt: string
-}
+type NewsletterSenderSnapshot = NonNullable<ReturnType<typeof readSenderSnapshot>>
+
+class NewsletterConfigurationError extends Error {}
 
 type NewsletterCampaignForSend = Prisma.NewsletterCampaignGetPayload<{ include: { coupon: true } }>
 type NewsletterRecipientForSend = Prisma.NewsletterRecipientGetPayload<{ include: { user: true } }>
@@ -151,8 +143,8 @@ async function sendRecipientBatch(campaignId: string, recipientIds: string[]) {
     return
   }
   const snapshot = getSenderSnapshot(campaign.senderSnapshot, settings)
-  const transport = getEmailTransportFromSnapshot(snapshot.transport) || (await getEmailTransport(snapshot.emailProvider))
-  if (!transport) throw new Error('Email 服務未設定')
+  const transport = await getNewsletterTransport(snapshot.emailProvider)
+  if (!transport) throw new NewsletterConfigurationError()
 
   const prepared: PreparedNewsletterEmail[] = []
   for (const item of recipients) {
@@ -358,7 +350,10 @@ export async function sendNewsletterTestEmail(campaignId: string, to: string) {
     prisma.newsletterCampaign.findUniqueOrThrow({ where: { id: campaignId }, include: { coupon: true } }),
     getNewsletterSettings(),
   ])
-  const transport = await getEmailTransport()
+  const provider = campaign.status === 'DRAFT'
+    ? settings.emailProvider
+    : readSenderSnapshot(campaign.senderSnapshot)?.emailProvider
+  const transport = await getNewsletterTransport(provider)
   if (!transport) return { success: false, error: 'Email 服務未設定' }
 
   const unsubscribeUrl = `${settings.appUrl}/unsubscribe?email=${encodeURIComponent(to)}&token=test`
@@ -406,10 +401,7 @@ export async function sendNewsletterTestEmail(campaignId: string, to: string) {
 
 function getDispatchBatchSize(campaign: { ratePerMinute: number | null; senderSnapshot: unknown }) {
   const rate = Math.max(1, campaign.ratePerMinute || 60)
-  const snapshot = campaign.senderSnapshot && typeof campaign.senderSnapshot === 'object'
-    ? campaign.senderSnapshot as Partial<NewsletterSenderSnapshot>
-    : null
-  const isResend = snapshot?.emailProvider === 'resend' || snapshot?.transport?.provider === 'resend'
+  const isResend = readSenderSnapshot(campaign.senderSnapshot)?.emailProvider === 'resend'
   if (!isResend) return 1
 
   const slicesPerMinute = Math.ceil(60_000 / BATCH_INTERVAL_MS)
@@ -511,22 +503,27 @@ export async function dispatchNewsletters(options: { windowMs?: number } = {}) {
         console.info(`[newsletter] dispatch sending campaign=${campaign.id} recipients=${recipientIds.length}`)
         await sendRecipientBatch(campaign.id, recipientIds)
       } catch (error) {
-        const message = error instanceof Error ? error.message : '發送失敗'
-        const lowerMessage = message.toLowerCase()
-        const isRateLimited = message.includes('429') || lowerMessage.includes('rate limit')
-        const isAuthFailure = message.includes('401') || lowerMessage.includes('unauthorized')
+        // Persist fixed categories only. Never log provider responses.
+        const reason = error instanceof Error ? error.message.toLowerCase() : ''
+        const isRateLimited = /\b429\b|rate limit/.test(reason)
+        const isAuthFailure = /\b401\b|unauthorized/.test(reason)
+        const configuration = error instanceof NewsletterConfigurationError
+        const pause = configuration || isRateLimited || isAuthFailure
+        const message = configuration ? 'NEWSLETTER_CONFIGURATION_INVALID'
+          : isRateLimited ? 'NEWSLETTER_RATE_LIMITED'
+          : isAuthFailure ? 'NEWSLETTER_AUTH_FAILED' : 'NEWSLETTER_SEND_FAILED'
         const failedRecipients = await prisma.newsletterRecipient.updateMany({
           where: { id: { in: recipientIds }, status: 'PROCESSING' },
           data: {
-            status: isRateLimited ? 'PENDING' : 'FAILED',
+            status: pause ? 'PENDING' : 'FAILED',
             errorMessage: message,
           },
         })
         await prisma.newsletterCampaign.update({
           where: { id: campaign.id },
           data: {
-            ...(isRateLimited ? {} : { failedCount: { increment: failedRecipients.count } }),
-            status: isRateLimited ? 'PAUSED' : isAuthFailure ? 'FAILED' : 'SENDING',
+            ...(pause ? {} : { failedCount: { increment: failedRecipients.count } }),
+            status: pause ? 'PAUSED' : 'SENDING',
             errorMessage: message,
           },
         })
@@ -536,7 +533,7 @@ export async function dispatchNewsletters(options: { windowMs?: number } = {}) {
           title: isRateLimited ? '寄信服務配額或速率限制' : '電子報發送失敗',
           message,
         })
-        if (isRateLimited || isAuthFailure) break
+        if (pause) break
       } finally {
         await prisma.newsletterCampaign.update({
           where: { id: campaign.id },
@@ -585,22 +582,14 @@ function getSenderSnapshot(
   value: unknown,
   fallback: Awaited<ReturnType<typeof getNewsletterSettings>>
 ): NewsletterSenderSnapshot {
-  if (value && typeof value === 'object') {
-    const snapshot = value as Partial<NewsletterSenderSnapshot>
-    if (snapshot.fromEmail && snapshot.senderName && snapshot.appUrl && snapshot.emailProvider) {
-      const snapshotAppUrl = getSafeSnapshotAppUrl(snapshot.appUrl, fallback.appUrl)
-      return {
-        ...fallback,
-        ...snapshot,
-        appUrl: snapshotAppUrl,
-        siteLogo: rewriteSnapshotAssetUrl(snapshot.siteLogo || fallback.siteLogo, snapshot.appUrl, snapshotAppUrl),
-        emailProvider: snapshot.emailProvider,
-        transport: snapshot.transport,
-        capturedAt: snapshot.capturedAt || new Date().toISOString(),
-      } as NewsletterSenderSnapshot
-    }
+  const snapshot = readSenderSnapshot(value)
+  if (!snapshot) throw new NewsletterConfigurationError()
+  const appUrl = getSafeSnapshotAppUrl(snapshot.appUrl, fallback.appUrl)
+  return {
+    ...snapshot,
+    appUrl,
+    siteLogo: rewriteSnapshotAssetUrl(snapshot.siteLogo || fallback.siteLogo, snapshot.appUrl, appUrl),
   }
-  return { ...fallback, capturedAt: new Date().toISOString() }
 }
 
 function getSafeSnapshotAppUrl(snapshotAppUrl: string, fallbackAppUrl: string) {
