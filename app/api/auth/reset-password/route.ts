@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { hashPasswordResetToken, sendPasswordResetEmail } from '@/lib/password-reset'
+import { allowResetRequest } from '@/lib/public-auth-limits'
 import { checkRateLimit, getIdentifier, getRateLimitHeaders, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit'
 
 const resetPasswordSchema = z.object({
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
         select: { email: true },
       })
 
-      if (linkedUser?.email) {
+      if (linkedUser?.email && allowResetRequest(request.headers, linkedUser.email)) {
         const resendResult = await sendPasswordResetEmail(linkedUser.email)
         if (resendResult.success) {
           return NextResponse.json(
@@ -71,7 +72,7 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           )
         }
-        console.error('[Reset Password] 過期後補寄重設信失敗:', resendResult.error)
+        console.error('[Reset Password] RESEND_FAILED')
       }
 
       return NextResponse.json({ error: '重設連結已過期，請重新申請「忘記密碼」' }, { status: 400 })

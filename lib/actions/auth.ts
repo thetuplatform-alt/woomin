@@ -10,7 +10,8 @@ import { headers } from 'next/headers'
 import { signIn } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { AuthError } from 'next-auth'
-import { checkRateLimit, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit'
+import { after } from 'next/server'
+import { allowRegistration, allowResetRequest } from '@/lib/public-auth-limits'
 import { getPostHogClient, flushPostHogInBackground } from '@/lib/posthog-server'
 import { resolveLoginReturnTo } from '@/lib/auth-return-to'
 import { getDefaultPostLoginPath } from '@/lib/entitlements'
@@ -202,6 +203,11 @@ export async function registerUser(
   const email = validatedFields.data.email.trim().toLowerCase()
 
   try {
+    const headersList = await headers()
+    if (!allowRegistration(headersList)) {
+      return { error: '註冊過於頻繁，請稍後再試' }
+    }
+
     // 檢查電子郵件是否已註冊
     const existingUser = await prisma.user.findUnique({
       where: { email },
@@ -214,7 +220,6 @@ export async function registerUser(
     // 加密密碼
     const hashedPassword = await bcrypt.hash(password, 12)
 
-    const headersList = await headers()
     const ipAddress =
       headersList.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       headersList.get('x-real-ip') ||
@@ -308,51 +313,27 @@ export async function loginWithApple(formData: FormData) {
   await signIn('apple', { redirectTo })
 }
 
-/**
- * 請求密碼重設 / 設定密碼（忘記密碼入口）
- *
- * 一律交由 sendPasswordResetEmail 處理：不存在的 email 會自動建立訪客帳號，
- * 任何帳號狀態都會寄出一封可設定密碼的信。行為統一，本身即可防止帳號枚舉。
- * 僅在寄信基礎設施真的失敗時回傳錯誤，讓使用者知道信沒送出（不再一律假成功）。
- */
+// 所有格式正確的申請都回覆同一訊息，不揭露帳號或郵件狀態。
 export async function requestPasswordReset(
   prevState: { error?: string; success?: boolean } | undefined,
   formData: FormData
 ): Promise<{ error?: string; success?: boolean }> {
-  const email = (formData.get('email') as string)?.trim().toLowerCase()
-
-  if (!email || !z.string().email().safeParse(email).success) {
+  const raw = formData.get('email')
+  const email = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  if (!z.string().email().safeParse(email).success) {
     return { error: '請輸入有效的電子郵件' }
   }
 
-  try {
-    const headersList = await headers()
-    const ipAddress =
-      headersList.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      headersList.get('x-real-ip') ||
-      headersList.get('cf-connecting-ip') ||
-      'unknown'
-
-    const ipRateLimit = checkRateLimit(`password-reset:ip:${ipAddress}`, RATE_LIMIT_CONFIGS.auth)
-    const emailRateLimit = checkRateLimit(`password-reset:email:${email}`, RATE_LIMIT_CONFIGS.auth)
-
-    if (!ipRateLimit.success || !emailRateLimit.success) {
-      return { error: '操作過於頻繁，請稍後再試' }
-    }
-
-    const { sendPasswordResetEmail } = await import('@/lib/password-reset')
-    const result = await sendPasswordResetEmail(email)
-
-    if (!result.success) {
-      // 寄信基礎設施失敗（Email 服務未設定 / Resend / SMTP 出錯）——誠實告知，不再假成功。
-      // 此錯誤與「帳號是否存在」無關，因此不會洩漏帳號枚舉資訊。
-      console.error('[Password Reset] 發送失敗:', result.error)
-      return { error: '目前無法寄送郵件，請稍後再試；若持續發生請聯繫客服' }
-    }
-
-    return { success: true }
-  } catch (error) {
-    console.error('[Password Reset] 錯誤:', error)
-    return { error: '目前無法處理您的請求，請稍後再試' }
+  if (allowResetRequest(await headers(), email)) {
+    after(async () => {
+      try {
+        const { sendPasswordResetEmail } = await import('@/lib/password-reset')
+        const result = await sendPasswordResetEmail(email)
+        if (!result.success) console.error('[Password Reset] DELIVERY_FAILED')
+      } catch {
+        console.error('[Password Reset] REQUEST_FAILED')
+      }
+    })
   }
+  return { success: true }
 }

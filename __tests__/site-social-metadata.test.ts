@@ -1,5 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { getPublishedLumiProduct, listPublishedLumiTools } from '@/lib/lumi-tools'
+import { MVP_ALLOWED_LUMI_EXTERNAL_WEB_APP_SLUGS } from '@/lib/mvp-server-policy'
+import { prisma } from '@/lib/prisma'
 import {
   BESTAPPSTORE_OG_IMAGE_PATH,
   LUMI_SERIES_DESCRIPTION,
@@ -10,6 +13,11 @@ import {
   NORMAL_LOGIN_METADATA,
   resolveLoginPageMetadata,
 } from '@/lib/site-social-metadata'
+
+jest.mock('server-only', () => ({}), { virtual: true })
+jest.mock('@/lib/prisma', () => ({
+  prisma: { tool: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null) } },
+}))
 
 const root = process.cwd()
 
@@ -99,14 +107,41 @@ describe('BestAppStore and Lumi social metadata', () => {
     expect(resolveLoginPageMetadata(params)).toEqual(NORMAL_LOGIN_METADATA)
   })
 
-  it('keeps the entitlement guard and safe redirect boundary unchanged', () => {
-    const lumiPageSource = readProjectFile('app/lumi-series/page.tsx')
+  it('allows public catalog and detail reads only for published active Lumi tools', async () => {
+    const catalog = readProjectFile('app/lumi-series/page.tsx')
+    const detail = readProjectFile('app/lumi-series/[slug]/page.tsx')
+    for (const page of [catalog, detail]) {
+      expect(page).not.toMatch(/requireSeriesEntitlement|hasActiveEntitlement|\bredirect\s*\(/)
+    }
+    expect(catalog).toContain('await listPublishedLumiTools()')
+    expect(detail).toContain('await getPublishedLumiProduct(slug)')
+    expect(detail).toContain('if (!product) notFound()')
+
+    const where = {
+      series: { code: 'LUMI_SERIES', status: 'ACTIVE' },
+      status: 'ACTIVE',
+      isPublished: true,
+    }
+    await expect(listPublishedLumiTools()).resolves.toEqual([])
+    expect(prisma.tool.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }))
+    await expect(getPublishedLumiProduct('unpublished')).resolves.toBeNull()
+    expect(prisma.tool.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { ...where, slug: 'unpublished' } })
+    )
+  })
+
+  it('keeps the entitlement guard on launch and preserves safe login redirects', () => {
+    const launch = readProjectFile('app/lumi-series/launch/[slug]/route.ts')
     const guardSource = readProjectFile('lib/entitlement-guard.ts')
     const loginSource = readProjectFile('app/(auth)/login/page.tsx')
 
-    expect(lumiPageSource).toContain(
-      "requireSeriesEntitlement('LUMI_SERIES', '/lumi-series')"
-    )
+    expect(MVP_ALLOWED_LUMI_EXTERNAL_WEB_APP_SLUGS).toEqual([])
+    expect(launch).toContain('if (!isMvpLumiExternalWebAppAllowed(slug, tool.runtimeType))')
+    expect(launch).toContain('const session = await auth()')
+    expect(launch).toContain("tool.requiredEntitlementCode ?? 'LUMI_SERIES'")
+    expect(launch).toContain('!session?.user?.id || !(await hasActiveEntitlement(session.user.id, requiredEntitlement))')
+    expect(launch).toContain('controlledExternalUrl(tool.launchUrl)')
+    expect(launch).toContain("if (url.protocol !== 'https:' || url.username || url.password) return null")
     expect(guardSource).toContain(
       'redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`)'
     )

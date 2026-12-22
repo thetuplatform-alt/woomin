@@ -19,7 +19,7 @@ export function ForgotPasswordForm() {
         <div className="space-y-2">
           <h3 className="text-xl font-bold text-heading">忘記密碼</h3>
           <p className="text-sm text-body">
-            輸入您的電子郵件，我們將發送密碼重設連結給您
+            請輸入註冊時使用的電子郵件
           </p>
         </div>
 
@@ -27,8 +27,8 @@ export function ForgotPasswordForm() {
           <div className="flex items-start gap-3 rounded-xl bg-green-50 border border-green-200 p-4">
             <CheckCircle className="mt-0.5 h-5 w-5 shrink-0 text-green-500" />
             <div className="text-sm text-green-700">
-              <p className="font-medium">連結已寄出</p>
-              <p className="mt-1">我們已將設定密碼的連結寄到這個信箱，請於幾分鐘內查收（記得檢查垃圾郵件資料夾）。連結 1 小時內有效。</p>
+              <p className="font-medium">已收到申請</p>
+              <p className="mt-1">若此信箱已有帳號，請稍後查看收件匣及垃圾郵件。連結 1 小時內有效，請使用最新一封信。</p>
             </div>
           </div>
         ) : (

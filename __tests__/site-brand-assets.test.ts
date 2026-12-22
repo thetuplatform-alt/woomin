@@ -1,10 +1,21 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server'
+import { NextFetchEvent } from 'next/dist/server/web/spec-extension/fetch-event'
+import { NextRequest } from 'next/server'
+import middleware, { config } from '@/middleware'
 import {
   DEFAULT_SITE_ICON_PATH,
   resolveSiteIconPath,
 } from '@/lib/site-brand-assets'
 import { PUBLIC_SITE_DEFAULTS } from '@/lib/site-settings-public-types'
+
+// Run the real middleware callback with an anonymous request, without loading providers.
+jest.mock('@/lib/auth.config', () => ({ authConfig: {} }))
+jest.mock('next-auth', () => ({
+  __esModule: true,
+  default: () => ({ auth: (callback: unknown) => callback }),
+}))
 
 const root = process.cwd()
 
@@ -125,18 +136,53 @@ describe('site brand assets', () => {
     expect(lumiStyles).toContain('.lumiBestAppStoreBrandCompact { height: 34px; }')
   })
 
-  it('keeps public static assets outside the auth middleware catch-all while protecting admin routes', () => {
-    const middlewareSource = readProjectFile('middleware.ts')
+  it('matches protected routes and enforces emergency restrictions even on asset-like paths', async () => {
+    const matches = (url: string) => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })
+    const invoke = async (path: string, method = 'GET') => {
+      expect(matches(path)).toBe(true)
+      const request = new NextRequest(new URL(path, 'https://test.invalid'), { method })
+      return middleware(request, new NextFetchEvent({ request, page: path, context: undefined }))
+    }
+    const restricted = [
+      '/admin', '/admin/users', '/my-services', '/courses/example/lessons/1',
+      '/login', '/register', '/forgot-password', '/lumi-series/launch/where-to-eat',
+      '/api/admin/users', '/api/member', '/api/payment/create', '/admin/private.svg', '/api/private.png',
+    ]
+    const assets = ['/images/logo.svg', '/lumi/banner.png']
+    for (const path of ['/_next/static/chunks/main.js', '/_next/image', '/favicon.ico']) {
+      expect(matches(path)).toBe(false)
+    }
 
-    expect(middlewareSource).toContain('/admin/:path*')
-    expect(middlewareSource).toContain('/courses/:path*/lessons/:path*')
-    expect(middlewareSource).toContain('svg')
-    expect(middlewareSource).toContain('png')
-    expect(middlewareSource).toContain('_next/static')
-    expect(middlewareSource).toContain('_next/image')
-    expect(middlewareSource).toContain('favicon.ico')
-    expect(middlewareSource).toMatch(/\(\?:[^)]*svg[^)]*png[^)]*\)/)
+    const env = jest.replaceProperty(process, 'env', { ...process.env, PUBLIC_SHOWCASE_MODE: 'false' })
+    try {
+      for (const path of ['/admin', '/admin/users', '/courses/example/lessons/1']) {
+        const response = await invoke(path)
+        const location = new URL(response?.headers.get('location') ?? '')
+        expect(location.origin + location.pathname).toBe('https://test.invalid/login')
+        expect(location.searchParams.get('callbackUrl')).toBe(path)
+      }
+      for (const path of [...assets, '/bestappstore-icon.png', '/lumi-series', '/lumi-series/where-to-eat']) {
+        expect(await invoke(path)).toBeUndefined()
+      }
 
+      process.env.PUBLIC_SHOWCASE_MODE = 'true'
+      for (const path of restricted) {
+        for (const method of ['GET', 'HEAD', 'POST']) {
+          expect((await invoke(path, method))?.status).toBe(503)
+        }
+      }
+      for (const path of [...assets, '/lumi-series', '/lumi-series/where-to-eat']) {
+        for (const method of ['GET', 'HEAD']) {
+          expect((await invoke(path, method))?.headers.get('x-middleware-next')).toBe('1')
+        }
+        expect((await invoke(path, 'POST'))?.status).toBe(503)
+      }
+    } finally {
+      env.restore()
+    }
+  })
+
+  it('keeps immutable caching for the public site icon', () => {
     const nextConfigSource = readProjectFile('next.config.ts')
     expect(nextConfigSource).toContain('source: "/bestappstore-icon.png"')
     expect(nextConfigSource).toContain('Cache-Control')
