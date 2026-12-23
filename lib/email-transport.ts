@@ -41,6 +41,51 @@ export function isNewsletterProvider(value: unknown): value is EmailProvider {
 
 // ── Resend Transport ──
 
+export type RecoveryDelivery =
+  | { success: true; messageId: string }
+  | { success: false; error: 'RESEND_REJECTED' | 'DELIVERY_UNKNOWN' }
+
+// Resend captures its endpoint when the SDK loads.
+const recoveryEndpoint = process.env.RESEND_BASE_URL
+const trustedEndpoint = 'https://api.resend.com'
+
+export async function prepareRecoveryTransport() {
+  const provider = await prisma.siteSetting.findUnique({
+    where: { key: SETTING_KEYS.EMAIL_PROVIDER }, select: { value: true },
+  })
+  const key = process.env.RESEND_API_KEY?.trim()
+  if (provider?.value !== 'resend' ||
+      (process.env.EMAIL_PROVIDER !== undefined && process.env.EMAIL_PROVIDER !== 'resend') ||
+      [recoveryEndpoint, process.env.RESEND_BASE_URL].some(url => url !== undefined && url !== trustedEndpoint) ||
+      !key || /\s/.test(key)) {
+    throw new Error('RECOVERY_MAIL_UNAVAILABLE')
+  }
+
+  // Reject a competing key source without loading its value.
+  const stored = await prisma.siteSetting.count({
+    where: { key: SETTING_KEYS.RESEND_API_KEY, value: { not: '' } },
+  })
+  if (stored !== 0) throw new Error('RECOVERY_MAIL_UNAVAILABLE')
+
+  const client = new Resend(key)
+  if (typeof client.emails?.send !== 'function') throw new Error('RECOVERY_MAIL_UNAVAILABLE')
+  return async (payload: EmailPayload): Promise<RecoveryDelivery> => {
+    try {
+      // SDK 6.7 forwards these options to fetch. No redirect or second attempt.
+      const options = { headers: {}, signal: AbortSignal.timeout(15000), redirect: 'error' }
+      const { data, error } = await client.emails.send(payload, options)
+      if (!error && data?.id) return { success: true, messageId: data.id }
+      const status = error?.statusCode
+      if (status && status >= 400 && status < 500 && status !== 408) {
+        return { success: false, error: 'RESEND_REJECTED' }
+      }
+    } catch {
+      // An interrupted response cannot establish whether Resend accepted the message.
+    }
+    return { success: false, error: 'DELIVERY_UNKNOWN' }
+  }
+}
+
 class ResendTransport implements EmailTransport {
   private client: Resend
 

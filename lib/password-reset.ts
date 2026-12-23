@@ -1,6 +1,7 @@
 import { randomBytes, createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { sendPasswordReset, sendPasswordSetup } from '@/lib/email'
+import type { RecoveryDelivery } from '@/lib/email-transport'
+import { preparePasswordRecoveryMail } from '@/lib/email'
 import { resolveAppUrl } from '@/lib/app-url'
 
 const RESET_TOKEN_HOURS = 1
@@ -46,15 +47,15 @@ async function logEmailDeliveryAttempt(params: {
       select: { id: true },
     })
     return log.id
-  } catch (error) {
-    console.error('[Password Reset] 建立 EmailDeliveryLog 失敗:', error)
+  } catch {
+    console.error('[Password Reset] LOG_CREATE_FAILED')
     return null
   }
 }
 
 async function markEmailDeliveryResult(
   logId: string | null,
-  result: { success: boolean; messageId?: string; error?: string }
+  result: RecoveryDelivery
 ): Promise<void> {
   if (!logId) return
   try {
@@ -62,10 +63,10 @@ async function markEmailDeliveryResult(
       where: { id: logId },
       data: result.success
         ? { status: 'SENT', providerMessageId: result.messageId || null, sentAt: new Date() }
-        : { status: 'FAILED', errorMessage: result.error || '發送失敗' },
+        : { status: result.error === 'RESEND_REJECTED' ? 'FAILED' : 'PENDING', errorMessage: result.error },
     })
-  } catch (error) {
-    console.error('[Password Reset] 更新 EmailDeliveryLog 失敗:', error)
+  } catch {
+    console.error('[Password Reset] LOG_UPDATE_FAILED')
   }
 }
 
@@ -129,6 +130,14 @@ export async function issuePasswordResetToken(
 
 // 只復原既有帳號。查無帳號時不建立 Guest，也不產生寄信或 Token 紀錄。
 export async function sendPasswordResetEmail(email: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    return await deliverRecoveryMail(email)
+  } catch {
+    return { success: false, error: 'RECOVERY_MAIL_UNAVAILABLE' }
+  }
+}
+
+async function deliverRecoveryMail(email: string): Promise<{ success: boolean; error?: string }> {
   const user = await prisma.user.findUnique({
     where: { email: email.trim().toLowerCase() },
     select: RESET_TARGET_SELECT,
@@ -137,6 +146,7 @@ export async function sendPasswordResetEmail(email: string): Promise<{ success: 
 
   // 設定異常時不得先作廢舊連結。
   const origin = await resetOrigin()
+  const { sendPasswordReset, sendPasswordSetup } = await preparePasswordRecoveryMail()
   const { token } = await issuePasswordResetToken(user.id)
   const resetUrl = formatResetUrl(origin, token)
 
@@ -162,7 +172,7 @@ export async function sendPasswordResetEmail(email: string): Promise<{ success: 
   await markEmailDeliveryResult(logId, result)
 
   if (!result.success) {
-    return { success: false, error: result.error || '寄送重設信失敗' }
+    return { success: false, error: result.error }
   }
 
   return { success: true }

@@ -31,7 +31,7 @@ import { getDisplaySiteName } from '@/lib/site-brand'
 import { prisma } from '@/lib/prisma'
 import { SETTING_KEYS } from '@/lib/validations/settings'
 import { resolveAppUrl } from '@/lib/app-url'
-import { getEmailTransport, isEmailServiceConfigured } from '@/lib/email-transport'
+import { getEmailTransport, isEmailServiceConfigured, prepareRecoveryTransport } from '@/lib/email-transport'
 import { resolveAssetUrl } from '@/lib/asset-url'
 
 /**
@@ -187,57 +187,39 @@ export async function sendPurchaseConfirmation(
 }
 
 /**
- * 發送密碼重設郵件
+ * Bind both recovery templates to the same preflighted sender and Resend client.
  */
-export async function sendPasswordReset(
-  to: string,
-  resetUrl: string,
-  userName?: string
-): Promise<SendEmailResult> {
-  const [senderName, branding] = await Promise.all([
-    getSenderName(),
+export async function preparePasswordRecoveryMail() {
+  const send = await prepareRecoveryTransport()
+  const [address, name, branding] = await Promise.all([
+    prisma.siteSetting.findUnique({ where: { key: SETTING_KEYS.EMAIL_FROM } }),
+    prisma.siteSetting.findUnique({ where: { key: SETTING_KEYS.EMAIL_SENDER_NAME } }),
     getEmailBranding(),
   ])
-  const html = passwordResetTemplate({
-    userName: userName || '用戶',
-    resetUrl,
-  }, branding)
-
-  return sendEmail({
+  const email = (address?.value ?? process.env.EMAIL_FROM)?.trim()
+  const sender = getDisplaySiteName(name?.value || branding.siteName)
+  if (!email || !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email) || /[<>\r\n]/.test(sender)) {
+    throw new Error('RECOVERY_MAIL_UNAVAILABLE')
+  }
+  const deliver = (to: string, title: string, html: string) => send({
+    from: `${sender} <${email}>`,
     to: [to],
-    subject: `[${senderName}] 密碼重設請求`,
+    subject: `[${sender}] ${title}`,
     html,
+    text: htmlToPlainText(html),
   })
-}
-
-/**
- * 發送「設定登入密碼」信
- * 給所有尚未設定密碼的帳號使用：
- * - 純 OAuth 帳號（帶入 providerNames，說明可加開密碼登入）
- * - 訪客帳號 / 因忘記密碼而新建的帳號（providerNames 留空，首次設定密碼）
- * 取代過去對這些帳號「完全靜默不寄信」的行為
- */
-export async function sendPasswordSetup(
-  to: string,
-  setupUrl: string,
-  userName?: string,
-  providerNames?: string
-): Promise<SendEmailResult> {
-  const [senderName, branding] = await Promise.all([
-    getSenderName(),
-    getEmailBranding(),
-  ])
-  const html = passwordSetupTemplate({
-    userName: userName || '用戶',
-    setupUrl,
-    providerNames,
-  }, branding)
-
-  return sendEmail({
-    to: [to],
-    subject: `[${senderName}] 設定你的登入密碼`,
-    html,
-  })
+  return {
+    sendPasswordReset(to: string, resetUrl: string, userName?: string) {
+      return deliver(to, '密碼重設請求', passwordResetTemplate({
+        userName: userName || '用戶', resetUrl,
+      }, branding))
+    },
+    sendPasswordSetup(to: string, setupUrl: string, userName?: string, providerNames?: string) {
+      return deliver(to, '設定你的登入密碼', passwordSetupTemplate({
+        userName: userName || '用戶', setupUrl, providerNames,
+      }, branding))
+    },
+  }
 }
 
 /**

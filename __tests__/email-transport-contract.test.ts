@@ -24,6 +24,7 @@ jest.mock('@/lib/prisma', () => ({
     siteSetting: {
       findUnique: mockFindUnique,
       findMany: mockFindMany,
+      count: jest.fn(async () => 0),
     },
   },
 }))
@@ -46,6 +47,7 @@ import {
   clearTransportCache,
   getEmailTransport,
   getNewsletterTransport,
+  prepareRecoveryTransport,
 } from '@/lib/email-transport'
 
 const CONTRACT_PAYLOAD = {
@@ -73,6 +75,31 @@ describe('Email transport contract：headers / replyTo / 冪等 / batch-fallback
     delete process.env.RESEND_API_KEY
     delete process.env.SMTP_HOST
     global.fetch = jest.fn()
+  })
+
+  it('recovery passes the abort signal and redirect policy through the installed SDK exactly once', async () => {
+    process.env.RESEND_API_KEY = 'fixture-only'
+    mockFindUnique.mockResolvedValue({ value: 'resend' })
+    const real = jest.requireActual('resend')
+    jest.requireMock('resend').Resend.mockImplementationOnce((key: string) => new real.Resend(key))
+    const controller = new AbortController()
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+    try {
+      const fetchMock = jest.fn(async (_url: string | URL | Request, options?: RequestInit): Promise<Response> => {
+        controller.abort(new Error('fixture-timeout'))
+        throw options?.signal?.reason
+      })
+      global.fetch = fetchMock
+      const send = await prepareRecoveryTransport()
+      await expect(send(CONTRACT_PAYLOAD)).resolves.toEqual({ success: false, error: 'DELIVERY_UNKNOWN' })
+      expect(timeout).toHaveBeenCalledWith(15000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(fetchMock.mock.calls[0][0]).toBe('https://api.resend.com/emails')
+      expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal)
+      expect(fetchMock.mock.calls[0][1]?.redirect).toBe('error')
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   describe('Resend（Newsletter batch 寄送的唯一 provider）', () => {

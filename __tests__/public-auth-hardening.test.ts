@@ -7,6 +7,13 @@ const mockLookup = jest.fn()
 const mockConsume = jest.fn()
 const mockUpdate = jest.fn()
 const mockLog = jest.fn()
+const mockMark = jest.fn()
+const mockSettings = jest.fn()
+const mockStored = jest.fn()
+const mockSend = jest.fn()
+const mockSmtp = jest.fn()
+jest.mock('resend', () => ({ Resend: jest.fn(() => ({ emails: { send: mockSend } })) }))
+jest.mock('nodemailer', () => ({ createTransport: mockSmtp }))
 const mockReset = jest.fn()
 const mockSetup = jest.fn()
 const mockHash = jest.fn()
@@ -16,11 +23,20 @@ jest.mock('@/lib/auth', () => ({ signIn: jest.fn() }))
 jest.mock('next-auth', () => ({ AuthError: class extends Error {} }))
 jest.mock('bcryptjs', () => ({ __esModule: true, default: { hash: mockHash } }))
 jest.mock('@/lib/posthog-server', () => ({ getPostHogClient: async () => null }))
-jest.mock('@/lib/email', () => ({ sendPasswordReset: mockReset, sendPasswordSetup: mockSetup }))
+jest.mock('@/lib/email', () => ({
+  async preparePasswordRecoveryMail() {
+    const actual = await jest.requireActual('@/lib/email').preparePasswordRecoveryMail()
+    return {
+      sendPasswordReset: mockReset.mockImplementation(actual.sendPasswordReset),
+      sendPasswordSetup: mockSetup.mockImplementation(actual.sendPasswordSetup),
+    }
+  },
+}))
 jest.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: mockFind, create: mockCreate },
-    emailDeliveryLog: { create: mockLog, update: jest.fn() },
+    emailDeliveryLog: { create: mockLog, update: mockMark },
+    siteSetting: { findUnique: mockSettings, count: mockStored },
     passwordResetToken: { findUnique: mockLookup },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({
       passwordResetToken: { create: mockIssue, updateMany: mockConsume },
@@ -52,8 +68,19 @@ beforeEach(() => {
   mockCreate.mockResolvedValue(member)
   mockConsume.mockResolvedValue({ count: 1 })
   mockLog.mockResolvedValue({ id: 'fixture-log' })
-  mockReset.mockResolvedValue({ success: true })
-  mockSetup.mockResolvedValue({ success: true })
+  process.env.RESEND_API_KEY = 'fixture-only'
+  Object.assign(process.env, {
+    SMTP_HOST: 'smtp.invalid', SMTP_USER: 'fixture', SMTP_PASS: 'fixture',
+    SMTP_PORT: '465', ZSEND_API_KEY: 'fixture', TOSEND_API_KEY: 'fixture',
+  })
+  jest.spyOn(global, 'fetch').mockRejectedValue(new Error('unexpected request'))
+  mockStored.mockResolvedValue(0)
+  mockSettings.mockImplementation(async ({ where: { key } }) => {
+    if (key === 'email_provider') return { value: 'resend' }
+    if (key === 'email_from') return { value: 'sender@example.invalid' }
+    return null
+  })
+  mockSend.mockResolvedValue({ data: { id: 'fixture-id' }, error: null })
   mockLookup.mockResolvedValue({ id: 'test', userId: member.id, usedAt: null, expiresAt: new Date(0) })
 })
 afterEach(() => { process.env = env; jest.useRealTimers(); jest.restoreAllMocks() })
@@ -120,6 +147,63 @@ test.each(['USER', 'ADMIN', 'guest', 'oauth'])('retains recovery for %s', async 
   expect(mockReset).toHaveBeenCalledTimes(setup ? 0 : 1)
   expect(mockSetup).toHaveBeenCalledTimes(setup ? 1 : 0)
   expect((setup ? mockSetup : mockReset).mock.calls[0][1]).toMatch(/^https:\/\/bestappstore\.co\.uk\/reset-password\?token=[a-f0-9]{64}$/)
+})
+
+test.each(['missing', 'smtp', 'conflict', 'read', 'blank', 'absent', 'stored', 'endpoint', 'sender', 'setup', 'expired'])(
+  'preflight blocks %s before invalidation or issuance', async scenario => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    if (scenario === 'missing') mockSettings.mockResolvedValueOnce(null)
+    if (scenario === 'smtp') mockSettings.mockResolvedValueOnce({ value: 'smtp' })
+    if (scenario === 'conflict') process.env.EMAIL_PROVIDER = 'tosend'
+    if (scenario === 'read') mockSettings.mockRejectedValueOnce(new Error('fixture'))
+    if (scenario === 'stored') mockStored.mockResolvedValueOnce(1)
+    if (scenario === 'endpoint') process.env.RESEND_BASE_URL = 'https://other.invalid'
+    if (scenario === 'sender') mockSettings.mockResolvedValueOnce({ value: 'resend' }).mockResolvedValueOnce({ value: '' })
+    if (scenario === 'setup') mockFind.mockResolvedValueOnce({ ...member, password: null, isGuest: true })
+    if (scenario === 'blank') process.env.RESEND_API_KEY = '   '
+    if (['absent', 'setup', 'expired'].includes(scenario)) delete process.env.RESEND_API_KEY
+    if (scenario === 'expired') {
+      expect((await submit()).status).toBe(400)
+      expect(mockSettings).toHaveBeenCalled()
+    } else expect(await request()).toEqual({ success: true })
+    expect(mockConsume).not.toHaveBeenCalled()
+    expect(mockIssue).not.toHaveBeenCalled()
+    expect(mockLog).not.toHaveBeenCalled()
+    expect(mockSend).not.toHaveBeenCalled()
+    expect(mockSmtp).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled()
+  }
+)
+
+test.each(['reset', 'setup', 'expired'])('one prepared client sends once for %s', async scenario => {
+  if (scenario === 'setup') mockFind.mockResolvedValueOnce({ ...member, password: null, isGuest: true })
+  if (scenario === 'expired') await submit()
+  else await request()
+  const client = jest.requireMock('resend').Resend
+  expect(client).toHaveBeenCalledTimes(1)
+  expect(client.mock.invocationCallOrder[0]).toBeLessThan(mockConsume.mock.invocationCallOrder[0])
+  expect(mockSend).toHaveBeenCalledTimes(1)
+  expect(mockMark.mock.calls[0][0].data.status).toBe('SENT')
+  expect(mockSmtp).not.toHaveBeenCalled()
+  expect(global.fetch).not.toHaveBeenCalled()
+})
+
+test.each(['rejected', 'timeout', 'server', 'missing-id'])('no retry or sensitive logging on %s', async scenario => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const sensitive = 'fixture-private-error'
+  if (scenario === 'timeout') mockSend.mockRejectedValueOnce(new Error(sensitive))
+  else if (scenario === 'missing-id') mockSend.mockResolvedValueOnce({ data: {}, error: null })
+  else mockSend.mockResolvedValueOnce({ error: { statusCode: scenario === 'rejected' ? 403 : 503, message: sensitive } })
+  expect(await request()).toEqual({ success: true })
+  expect(mockConsume).toHaveBeenCalledTimes(1)
+  expect(mockIssue).toHaveBeenCalledTimes(1)
+  expect(mockSend).toHaveBeenCalledTimes(1)
+  expect(mockSmtp).not.toHaveBeenCalled()
+  expect(global.fetch).not.toHaveBeenCalled()
+  expect(mockMark.mock.calls[0][0].data).toEqual(scenario === 'rejected'
+    ? { status: 'FAILED', errorMessage: 'RESEND_REJECTED' }
+    : { status: 'PENDING', errorMessage: 'DELIVERY_UNKNOWN' })
+  expect(log.mock.calls).toEqual([['[Password Reset] DELIVERY_FAILED']])
 })
 
 test('registration stops before lookup and bcrypt on attempt six', async () => {
